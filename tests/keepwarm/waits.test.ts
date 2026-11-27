@@ -16,6 +16,11 @@ test('snapshot forms and sanitized producer labels', () => {
     { id: 'm', kind: 'monitor', label: 'watch' }, { id: 'w', kind: 'workflow', label: 'flow' },
     { id: 'u', kind: 'future', label: 'unknown' },
   ], ended: [{ item: { id: 'd', kind: 'agent', label: 'done' }, ended: 'completed' }] });
+  const watch = { id: 's47i7lifr', type: 'monitor', status: 'running', description: 'live updates for artifact https://claude.ai/artifact/x' } as TaskSummary;
+  const ws = { id: 'sq59z21pc', type: 'monitor', status: 'running', description: 'live feed' } as TaskSummary;
+  expect(call(() => fromStop([watch, { ...watch, id: 'sq59z21pc', status: 'killed' }, tasks[0]!], 0))).toEqual({ known: true, items: [{ id: 'a46e2aabaedd0967e', kind: 'agent', label: 'Cache experiment long background probe' }] });
+  expect(call(() => fromStop([ws], 0, new Set(['sq59z21pc'])))).toEqual({ known: true, items: [{ id: 'sq59z21pc', kind: 'monitor', label: 'live feed' }] });
+  expect(call(() => fromStop([{ ...ws, id: 'sq59z21p' }, { ...ws, id: 'sq59z21pc', type: 'shell' }], 0))).toEqual({ known: true, items: [{ id: 'sq59z21p', kind: 'monitor', label: 'live feed' }, { id: 'sq59z21pc', kind: 'command', label: 'live feed' }] });
   expect(call(() => fromStop(undefined, 0))).toEqual({ known: false, items: [] });
   expect(call(() => fromStop([], 0))).toEqual({ known: true, items: [] });
   expect(call(() => sanitizeLabel('a\u0007b\n\n  c' + 'x'.repeat(60)))).toBe('ab cxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…');

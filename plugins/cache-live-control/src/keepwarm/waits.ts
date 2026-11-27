@@ -8,10 +8,18 @@ export function sanitizeLabel(text: string): string {
   const chars = Array.from(clean);
   return chars.length > 40 ? chars.slice(0, 40).join('') + '…' : clean;
 }
-export function fromStop(tasks: readonly TaskSummary[] | undefined, _now: number): WaitSnapshot {
+/**
+ * Whether a task is an artifact watch: a websocket monitor Claude Code keeps for a published page, which never ends a wait.
+ * shortcut: the Stop payload carries no `ambient` flag, so a `monitor` whose id has Claude Code's websocket-monitor prefix (`s` + 8 base-36) counts as one unless this chat's own Monitor call started it; upgrade when `background_tasks` names it.
+ */
+export function artifactWatch(task: Pick<TaskSummary, 'id' | 'type'>, started: ReadonlySet<string>): boolean {
+  return task.type === 'monitor' && /^s[0-9a-z]{8}$/.test(task.id) && !started.has(task.id);
+}
+export function fromStop(tasks: readonly TaskSummary[] | undefined, _now: number, started: ReadonlySet<string> = new Set()): WaitSnapshot {
   if (!Array.isArray(tasks)) return { known: false, items: [] };
   const items: WaitItem[] = [], ended: EndedItem[] = [];
   for (const task of tasks) {
+    if (artifactWatch(task, started)) continue;
     const kind = task.type === 'subagent' ? 'agent' : task.type === 'shell' ? 'command' : task.type;
     const item = { id: task.id, kind, label: sanitizeLabel(task.type === 'shell' ? task.command || task.description : task.description) };
     if (task.status === 'completed' || task.status === 'failed' || task.status === 'killed') ended.push({ item, ended: task.status });
