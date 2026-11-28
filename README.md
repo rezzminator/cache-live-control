@@ -474,7 +474,7 @@ the piece off.
 
 ## Keep-warm
 
-Keeps Claude Code prompt caches warm during background waits with visible pokes, for the main chat and waiting sub-agents, capped per wait and each under its own rewrite-saving budget. It is the standalone keep-warm plugin folded into this one, `/keepwarm` its command; two behaviours changed in the fold: a compaction inside a poke's own turn no longer ends the wait (§ What it does), and the poke's last line asks for the single word `waiting` (§ The poke). It is built against the plugin types of Claude Code 2.1.302 and needs a release with function hooks (`CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1`); function hooks are early access and may change between releases.
+Keeps Claude Code prompt caches warm during background waits with visible pokes, for the main chat and waiting sub-agents, capped per wait and each under its own rewrite-saving budget. It is the standalone keep-warm plugin folded into this one, `/keepwarm` its command; two behaviours changed in the fold: a compaction inside a poke's own turn no longer ends the wait (§ What it does), and the poke's last line asks for one line saying what the chat waits on (§ The poke). It is built against the plugin types of Claude Code 2.1.302 and needs a release with function hooks (`CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1`); function hooks are early access and may change between releases.
 
 ### What it does
 
@@ -494,7 +494,7 @@ The main chat and sub-agents get the same message, one bullet per pending item:
 Keep-warm poke 2/4: your prompt cache was about to expire, so this message keeps it warm while you wait on:
 - agent `a1b2c3d4`: Audit the release notes, pending 8m
 - command `b5e6f7a8`: npm run build, pending 3m
-If any of these is stale or was started by accident, stop it now. Otherwise reply with the single word `waiting` and nothing else: this turn only keeps the cache warm, and the plugin reads nothing from your reply.
+If any of these is stale or was started by accident, stop it now. Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.
 ```
 
 The kind is `agent`, `command`, `Monitor` or `workflow`; the id is the real task id Claude Code reports, so the model can stop that item. The label is sanitized to 40 characters (plus an ellipsis), with `your background work` when unknown; the elapsed time counts from the item's first sighting.

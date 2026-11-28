@@ -13,7 +13,7 @@ function register(on: On, options: PluginOptions) {
   on('session.end', ($, e, next) => keepwarmSessionEnd($, e, next, s));
   on('turn.step', async function* ($, e, next) { return yield* keepwarmTurnStep($, e, next, s); });
 }
-export const pokeText = (n: string, bullets: string) => `Keep-warm poke ${n}: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n${bullets}\nIf any of these is stale or was started by accident, stop it now. Otherwise reply with the single word \`waiting\` and nothing else: this turn only keeps the cache warm, and the plugin reads nothing from your reply.`;
+export const pokeText = (n: string, bullets: string) => `Keep-warm poke ${n}: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n${bullets}\nIf any of these is stale or was started by accident, stop it now. Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.`;
 export class Harness {
   debug: string[] = []; now = 1792247410124; status: string | undefined; statuses: (string | undefined)[] = []; toasts: string[] = [];
   handlers = new Map<string, { matcher: Record<string, unknown>; fn: Function }[]>();

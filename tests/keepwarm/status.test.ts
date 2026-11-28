@@ -28,7 +28,7 @@ test('/keepwarm names a reached poke limit with its count', () => {
   expect(call(() => formatState(view))).toContain('stopped: poke limit reached 4/4 [poke-limit]');
 });
 const head = 'Keep-warm poke 1/4: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n';
-const tail = '\nIf any of these is stale or was started by accident, stop it now. Otherwise reply with the single word `waiting` and nothing else: this turn only keeps the cache warm, and the plugin reads nothing from your reply.';
+const tail = '\nIf any of these is stale or was started by accident, stop it now. Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.';
 test('the poke names one pending item by kind, real id, sanitized label and elapsed time', () => {
   expect(call(() => pokeMessage({ n: 1, max: 4, now: 240000, items: [{ id: 'a46e2aabaedd0967e', kind: 'agent', label: 'Audit the release notes', firstSeenAt: 0 }] })))
     .toBe(head + '- agent `a46e2aabaedd0967e`: Audit the release notes, pending 4m' + tail);

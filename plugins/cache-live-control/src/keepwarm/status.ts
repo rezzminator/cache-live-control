@@ -54,5 +54,5 @@ export interface PokeItem { id: string; kind: string; label: string; firstSeenAt
 /** The visible poke, the same in the main chat and a sub-agent: one bullet per pending item, its real id and sanitized label. */
 export function pokeMessage({ n, max, now, items }: { n: number; max: number; now: number; items: readonly PokeItem[] }): string {
   const bullets = items.map(i => `- ${i.kind === 'monitor' ? 'Monitor' : i.kind} \`${i.id}\`: ${i.label || 'your background work'}, pending ${duration(now - i.firstSeenAt)}`);
-  return [`Keep-warm poke ${n}/${max}: your prompt cache was about to expire, so this message keeps it warm while you wait on:`, ...bullets, 'If any of these is stale or was started by accident, stop it now. Otherwise reply with the single word `waiting` and nothing else: this turn only keeps the cache warm, and the plugin reads nothing from your reply.'].join('\n');
+  return [`Keep-warm poke ${n}/${max}: your prompt cache was about to expire, so this message keeps it warm while you wait on:`, ...bullets, 'If any of these is stale or was started by accident, stop it now. Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.'].join('\n');
 }
