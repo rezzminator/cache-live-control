@@ -18,7 +18,7 @@ test('native timer poke and immediate command use the registered plugin', async 
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [{ id: 'native-task', type: 'shell', status: 'running', description: 'native clock task', command: 'wait' }] });
   const state = await $.command.run({ command: 'keepwarm', args: 'status', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } }); expect(state.text).toContain('warming [eligible]');
   await clock.advance(240000); await clock.settle();
-  expect(submits).toEqual(['Keep-warm poke 1/4: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n- command `native-task`: wait, pending 4m\nIf any of these is stale or was started by accident, stop it now. Otherwise reply with the single word `waiting` and nothing else: this turn only keeps the cache warm, and the plugin reads nothing from your reply.']);
+  expect(submits).toEqual(['Keep-warm poke 1/4: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n- command `native-task`: wait, pending 4m\nIf any of these is stale or was started by accident, stop it now. Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.']);
   const off = await $.command.run({ command: 'keepwarm', args: 'off', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } }); expect(off.text).toContain('off (session override)');
   await clock.advance(600000); expect(submits).toHaveLength(1);
 });

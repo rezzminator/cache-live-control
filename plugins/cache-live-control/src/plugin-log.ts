@@ -1,5 +1,5 @@
 // The plugin-log library: level files under one directory per plugin, rows bounded and keyed in one order,
-// rotation past a cap, and a loss-free write queue.
+// rotation past a cap, a loss-free write queue, and session end's bounded final flush.
 // This is cache-live-control's own logging module; edit it here.
 // It runs in the function-hook sandbox: no Node API, every write is a /bin/sh process the caller runs.
 
@@ -14,7 +14,8 @@ export const PLUGIN_LOG_KEEP = 5;
 export const ROW_MAX_BYTES = 4096;
 /** At most this many unwritten rows are held for the next flush; past it the oldest go, counted. */
 export const PLUGIN_LOG_HOLD_ROWS = 2_000;
-/** A live lock holder is waited on this long: under a 15 s hook bound, past the seconds contention reaches under load. */
+/** A live lock holder is waited on this long, past the seconds contention reaches under load: the write runs off the hook's path,
+ * under its own 15 s `process.run` timeout, so the hook's budget (10 s, plus 5 s grace after its abort) never waits on it. */
 export const LOCK_WAIT_SECONDS = 10;
 
 const LEVEL_FILES: Record<PluginLogLevel, string> = { error: 'errors.jsonl', warning: 'warnings.jsonl', info: 'info.jsonl', debug: 'debug.jsonl' };
@@ -228,6 +229,27 @@ export const runAborted = (cause: string): boolean => /\$\.process\.run\([^)]*\)
 
 export type FlushResult = { held: number; lost: number; error?: string; screen?: string };
 
+const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error);
+
+/** Each half's final flush at session end (keep-warm's, then the TTL control's) waits this long at most: both together stay inside the
+ * one short wall-clock bound Claude Code gives every session.end hook, 1.5 s by default. */
+export const END_FLUSH_MS = 500;
+
+/**
+ * Session end's final flush, bounded: awaits `work` (the writes already queued) for at most END_FLUSH_MS of `sleep`, the hook's own
+ * clock, or until `signal`, its dispatch's, aborts. Past either, the writes run on unawaited, and rows still queued when the process
+ * exits are lost. Resolves the cause when `work` or the bound's own wait failed, else undefined.
+ */
+export async function endFlush(work: Promise<unknown>, sleep: (ms: number, signal: AbortSignal) => Promise<void>, signal?: AbortSignal): Promise<string | undefined> {
+  const done = work.then(() => undefined, (error: unknown) => `final flush failed: ${errorText(error)}`);
+  if (signal?.aborted) return undefined;
+  const stop = new AbortController();
+  const bound = sleep(END_FLUSH_MS, signal === undefined ? stop.signal : AbortSignal.any([signal, stop.signal]))
+    .then(() => undefined, (error: unknown) => stop.signal.aborted || signal?.aborted ? undefined : `bound wait failed: ${errorText(error)}`);
+  try { return await Promise.race([done, bound]); }
+  finally { stop.abort(); }
+}
+
 /**
  * Serialized append batches. A batch that fails (or is killed after writing part of it) goes back to the front of the
  * queue whole, so a row may be written twice, never lost; past the hold the oldest rows go, and the next write that
@@ -273,7 +295,7 @@ export class PluginLogQueue {
         // Unwritten, the count goes back to the counter, never into the queue as a row the hold could drop.
         if (written === 0 && lost > 0) { rows.shift(); this.lost += lost; }
         this.lost += requeueRows(this.rows, rows.slice(written), PLUGIN_LOG_HOLD_ROWS);
-        const cause = error instanceof Error ? error.message : String(error);
+        const cause = errorText(error);
         const held = this.rows.length;
         // An abandoned hook dispatch aborts its run: the rows wait for the next flush, which is no failure to show.
         if (runAborted(cause)) return { held, lost: written > 0 ? lost : 0 };

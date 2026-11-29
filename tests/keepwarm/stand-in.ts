@@ -13,7 +13,7 @@ function register(on: On, options: PluginOptions) {
   on('session.end', ($, e, next) => keepwarmSessionEnd($, e, next, s));
   on('turn.step', async function* ($, e, next) { return yield* keepwarmTurnStep($, e, next, s); });
 }
-export const pokeText = (n: string, bullets: string) => `Keep-warm poke ${n}: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n${bullets}\nIf any of these is stale or was started by accident, stop it now. Otherwise reply with the single word \`waiting\` and nothing else: this turn only keeps the cache warm, and the plugin reads nothing from your reply.`;
+export const pokeText = (n: string, bullets: string) => `Keep-warm poke ${n}: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n${bullets}\nIf any of these is stale or was started by accident, stop it now. Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.`;
 export class Harness {
   debug: string[] = []; now = 1792247410124; status: string | undefined; statuses: (string | undefined)[] = []; toasts: string[] = [];
   handlers = new Map<string, { matcher: Record<string, unknown>; fn: Function }[]>();
@@ -34,7 +34,11 @@ export class Harness {
     this.engine = {
       plugin: { root: '/test-plugin' }, process: { run: async (argv: string[]) => argv[0] === '/bin/sh' && argv[3] === 'plugin-log' ? this.pluginLog(argv) : { exitCode: 0, stdout: '', stderr: '' } },
       env: { get: async (name: string) => this.env[name] },
-      clock: { now: async () => this.now, after: (ms: number, fn: () => unknown) => timer(ms, fn, 0), every: (ms: number, fn: () => unknown) => timer(ms, fn, ms) },
+      clock: { now: async () => this.now, after: (ms: number, fn: () => unknown) => timer(ms, fn, 0), every: (ms: number, fn: () => unknown) => timer(ms, fn, ms),
+        sleep: (ms: number, options?: { signal?: AbortSignal }) => new Promise<void>((resolve, reject) => {
+          const signal = options?.signal; if (signal?.aborted) { reject(signal.reason); return; }
+          const t = timer(ms, resolve, 0); signal?.addEventListener('abort', () => { t.cancel(); reject(signal.reason); }, { once: true });
+        }) },
       prompt: { read: async () => ({ text: this.draft }), submit: async (input: any) => { this.submits.push(input); return this.submitImpl ? this.submitImpl(input) : { text: input.text }; } },
       session: { id: async () => this.id, messages: async () => this.messages, send: async (input: any) => { this.sends.push(input); return this.sendImpl ? this.sendImpl(input) : { isDelivered: true }; } },
       agent: { list: async () => { this.lists++; return this.agents; } },

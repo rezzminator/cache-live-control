@@ -12,7 +12,7 @@ import { markFailed, markFired, newRaise, onBoundary, onCommand, onSessionEnd, o
 import { formatState, formatStatus, type EnvSnapshot, type Ours, type Via } from '../src/status';
 import { isMarked, summariesStatus, withMark } from '../src/summaries';
 import { type Change, type Party, type Ttl } from '../src/ttl';
-import { levelRow, onScreen, pluginLogDir, PluginLogQueue, type FlushResult, type PluginLogLevel } from '../src/plugin-log';
+import { endFlush, levelRow, onScreen, pluginLogDir, PluginLogQueue, type FlushResult, type PluginLogLevel } from '../src/plugin-log';
 import { recordedTtl, warmChanges, warmNote, type Records } from '../src/warmth';
 
 // Thin adapter: every decision lives in src/. Claude Code reads the TTL
@@ -678,7 +678,8 @@ export async function cacheSessionEnd($: EngineInterface, e: HookArgs<'session.e
   await restartRaise(st, $, onSessionEnd, 'end');
   endAgents(st);
   const result = await next(e);
-  await flushPluginLog(st, $);
+  const flushed = await endFlush(flushPluginLog(st, $), (ms, signal) => $.clock.sleep(ms, { signal }), next.signal);
+  if (flushed !== undefined) pluginLogNotice($, `plugin log final flush: ${flushed}`);
   return result;
 }
 

@@ -123,7 +123,7 @@ def reply_text(record):
     return '\n'.join(b.get('text', '') for b in content if isinstance(b, dict) and b.get('type') == 'text')
 
 POKE = 'Keep-warm poke '
-POKE_FOOTER = 'If any of these is stale or was started by accident, stop it now. Otherwise reply with the single word `waiting` and nothing else: this turn only keeps the cache warm, and the plugin reads nothing from your reply.'
+POKE_FOOTER = 'If any of these is stale or was started by accident, stop it now. Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.'
 # A poke opens with its header on a line of its own; a prompt that only names the header (the lane's launch) is never a poke.
 POKE_HEAD = re.compile(r'^Keep-warm poke \d+/\d+: ', re.M)
 BULLET = re.compile(r'^- (agent|command|Monitor|workflow) `([^`]+)`: (.+), pending (\d+m|\d+h\d\dm)$')

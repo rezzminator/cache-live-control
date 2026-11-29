@@ -20,11 +20,12 @@ function world(on: On, initial: Record<string, string> = {}) {
   on('ui.status', async () => ({ value: undefined }) as never);
   const commands: string[] = [];
   const logs: string[] = [];
-  const process = { fails: false };
+  const process = { fails: false, delayMs: 0 };
   const failures = { ttl: false, listing: false };
   const calls: string[] = [];
   const files = new Map<string, string[]>();
   on('process.run', async (_$, e) => {
+    if (process.delayMs) await clock.sleep(process.delayMs);
     if (process.fails) throw new Error('append refused');
     for (let i = 6; i < e.argv.length; i += 2) {
       const path = `${e.argv[4]}/${e.argv[i]}`;
@@ -36,7 +37,7 @@ function world(on: On, initial: Record<string, string> = {}) {
   on('session.id', async () => ({ value: 'log-session' }));
   on('session.end', async (_$, e) => ({ sessionId: e.sessionId }) as never);
   const toasts: { text: string; timeoutMs?: number }[] = [];
-  mock.clock(on, { now: 1_000_000_000_000 });
+  const clock = mock.clock(on, { now: 1_000_000_000_000 });
   on('ui.toast', async (_$, e) => {
     toasts.push({ text: e.text, timeoutMs: e.timeoutMs });
     return { value: undefined } as never;
@@ -61,7 +62,7 @@ function world(on: On, initial: Record<string, string> = {}) {
     return { value: { command: e.name } };
   });
   on('session.start', async (_$, e) => ({ cwd: e.cwd }));
-  return { env, commands, toasts, logs, process, files, failures, calls };
+  return { env, commands, toasts, logs, process, files, failures, calls, clock };
 }
 
 /** One model request of a party, read to its end: the chunks and result the plugin let through. */
@@ -422,6 +423,22 @@ describe('plugin log adapter', () => {
       await $.command.run(run('main 1h'));
       await $.session.end({ reason: 'clear', sessionId: 's', resume: {} } as never);
       expect(fallback()).toHaveLength(2);
+    }
+  });
+
+  test('session end waits for slow log writes a bounded time, and their rows land after it', async ($, on) => {
+    const home = '/hook-test/slow-home';
+    {
+      const w = world(on, { HOME: home, PLUGIN_LOG_DIR: `${home}/logs` });
+      await $.session.start(START);
+      w.failures.ttl = true; w.process.delayMs = 6000;
+      expect((await $.command.run(run('main 1h'))).text).toBe('failed, the TTL may be unchanged: no implementation for env.set');
+      const began = w.clock.now(); let ended: number | undefined;
+      const end = $.session.end({ reason: 'clear', sessionId: 's', resume: {} } as never).then(() => { ended = w.clock.now() - began; });
+      await w.clock.advance(999); expect(ended).toBeUndefined();
+      await w.clock.advance(1); expect(ended).toBe(1000);
+      await w.clock.advance(60000); await end;
+      expect((w.files.get(`${home}/logs/cache-live-control/errors.jsonl`) ?? []).map((s) => JSON.parse(s).event)).toEqual(['ttl-change-failed']);
     }
   });
 
