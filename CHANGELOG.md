@@ -4,6 +4,12 @@ Every release of cache-live-control. Versions follow [semantic versioning](https
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-11-28
+
+### Fixed
+
+- Keep-warm no longer treats an artifact's live-updates watch as a wait: a background monitor task with Claude Code's websocket-monitor id shape that no Monitor tool call of the chat started is skipped, so a chat whose only background task is a published artifact's watch is not kept warm. The main chat records its own Monitor starts, and sub-agents pass the task ids they own.
+
 ## [0.8.0] — 2026-11-21
 
 ### Added
