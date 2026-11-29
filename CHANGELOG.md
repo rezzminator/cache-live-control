@@ -8,6 +8,12 @@ Every release of cache-live-control. Versions follow [semantic versioning](https
 
 - The poke's last line now asks for one line saying what the chat waits on and what it will bring back (it read "reply with the single word `waiting` and nothing else"): a poke's reply is the last message its reader sees, and the bare word told them nothing.
 
+## [0.8.1] — 2026-11-28
+
+### Fixed
+
+- Keep-warm no longer treats an artifact's live-updates watch as a wait: a background monitor task with Claude Code's websocket-monitor id shape that no Monitor tool call of the chat started is skipped, so a chat whose only background task is a published artifact's watch is not kept warm. The main chat records its own Monitor starts, and sub-agents pass the task ids they own.
+
 ## [0.8.0] — 2026-11-21
 
 ### Added
