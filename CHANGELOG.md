@@ -8,6 +8,10 @@ Every release of cache-live-control. Versions follow [semantic versioning](https
 
 - The poke's last line now asks for one line saying what the chat waits on and what it will bring back (it read "reply with the single word `waiting` and nothing else"): a poke's reply is the last message its reader sees, and the bare word told them nothing.
 
+### Fixed
+
+- Keep-warm no longer gets Claude Code's hooks worker killed as a runaway: each keep-warm hook awaited its plugin-log, session-state and store writes, so while slow `/bin/sh` spawns held those writes, hooks in a row ran past their 10 s budget and its 5 s grace. Every hook and timer path now queues its writes and returns at once, and the writes land in order off the hook's path; session end still awaits what is queued, for at most half a second in each half of the plugin, so rows still queued when Claude Code exits may be lost.
+
 ## [0.8.1] — 2026-11-28
 
 ### Fixed

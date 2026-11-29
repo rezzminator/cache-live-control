@@ -127,3 +127,12 @@ test('late unknown-usage completion log cannot cancel a newer grant', async () =
   await h.emit('turn.complete', { agentId: 'sub', turnId: 'new', reason: 'answer' }); await complete;
   expect(h.pending).toHaveLength(1);
 });
+test('slow log writes never hold an overlapping main and sub-agent step, and their rows land in order', async () => {
+  const h = new Harness(sub, { PLUGIN_LOG_DIR: 'logs' }); await h.start(); await h.agentWait();
+  const written = h.writes.length, began = h.now, settled: Record<string, number> = {};
+  h.writeImpl = () => h.engine.clock.sleep(6000);
+  const steps = [h.step(undefined, 'sub', 'again').then(() => { settled.sub = h.now - began; }), h.step(undefined, undefined, 'main').then(() => { settled.main = h.now - began; })];
+  await h.settle(); expect(settled).toEqual({ sub: 0, main: 0 });
+  await h.advance(12000); await Promise.all(steps);
+  expect(h.rows().slice(written).map((r: any) => [r.event, r.agentId ?? 'main'])).toEqual([['step', 'sub'], ['step', 'main']]);
+});

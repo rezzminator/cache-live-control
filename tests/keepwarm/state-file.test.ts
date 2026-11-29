@@ -39,20 +39,26 @@ test('main session publishes atomic v1 replacements, toggles, and deletes on end
     // The runner below is real for every command, the log writer included, so the log goes to this test's own directory.
     const h = new Harness({}, { CACHE_LIVE_CONTROL_KEEPWARM_STATE_DIR: dir, PLUGIN_LOG_DIR: logs });
     (h.engine as any).plugin = { root: resolve('plugins/cache-live-control') };
-    (h.engine as any).process = { run: async (argv: string[]) => {
-      try { const result = await run(argv[0]!, argv.slice(1), {}); return { exitCode: 0, ...result }; }
-      catch (error: any) { return { exitCode: error.code ?? 1, stdout: error.stdout, stderr: error.stderr ?? String(error) }; }
+    // Every run is tracked: the hooks queue their writes, so `landed` waits until none is in flight.
+    const runs = new Set<Promise<unknown>>();
+    (h.engine as any).process = { run: (argv: string[]) => {
+      const done = (async () => {
+        try { const result = await run(argv[0]!, argv.slice(1), {}); return { exitCode: 0, ...result }; }
+        catch (error: any) { return { exitCode: error.code ?? 1, stdout: error.stdout, stderr: error.stderr ?? String(error) }; }
+      })();
+      runs.add(done); void done.then(() => runs.delete(done)); return done;
     } };
+    const landed = async () => { await h.settle(); for (let i = 0; i < 50 && runs.size; i++) { await Promise.all(runs); await h.settle(); } expect(runs.size).toBe(0); };
     const path = join(dir, h.id + '.json');
     const record = async () => { try { return JSON.parse(await readFile(path, 'utf8')); } catch (error: any) { if (error.code !== 'ENOENT') throw error; return undefined; } };
-    await h.start(); await h.settle();
+    await h.start(); await landed();
     expect(await record()).toMatchObject({ v: 1, sessionId: h.id, enabled: true, source: 'launch', state: 'on', reason: 'idle', nextAt: null, protectingTokensEq: null });
     expect((await record()).pid).toBe(process.pid);
     expect((await stat(path)).mode & 0o777).toBe(0o600);
-    await h.step(); await h.stop(); await h.settle();
+    await h.step(); await h.stop(); await landed();
     expect(await record()).toMatchObject({ state: 'warming', reason: 'eligible', pokes: { count: 0, max: 4 }, nextAt: h.now + 240000, protectingTokensEq: 62183.75 });
     const reads = Array.from({ length: 30 }, async () => { for (let i = 0; i < 10; i++) expect((await record()).v).toBe(1); });
-    await h.command('off'); await Promise.all(reads);
+    await h.command('off'); await Promise.all(reads); await landed();
     expect(await record()).toMatchObject({ enabled: false, source: 'session', state: 'off', reason: 'off', nextAt: null });
     expect(await readdir(dir)).toEqual([h.id + '.json']);
     await writeFile(join(dir, `.${h.id}.killed-writer.tmp`), '{');

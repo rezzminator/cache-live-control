@@ -15,6 +15,7 @@ function register(on: On, options: PluginOptions) {
   on('session.end', ($, e, next) => cacheSessionEnd($, e, next, st));
   on('turn.step', async function* ($, e, next) { return yield* cacheTurnStep($, e, next, st); });
 }
+import { endFlush } from '../plugins/cache-live-control/src/plugin-log.ts';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -58,7 +59,8 @@ function adapter(initial: Record<string, string>, options: Record<string, string
       if (controls.ttlFails && name === 'CLAUDE_CODE_PROMPT_CACHE_TTL') throw new Error('TTL write refused');
       if (value === undefined) env.delete(name); else env.set(name, value);
     } },
-    clock: { now: async () => { if (controls.clockFails) throw new Error('clock refused'); return controls.now; } },
+    // This clock never moves: a wait ends only by its abort.
+    clock: { now: async () => { if (controls.clockFails) throw new Error('clock refused'); return controls.now; }, sleep: (_ms: number, options?: { signal?: AbortSignal }) => new Promise<void>((_resolve, reject) => { options?.signal?.addEventListener('abort', () => reject(options.signal!.reason), { once: true }); }) },
     session: { id: async () => 'log-session' },
     command: { register: async () => { if (controls.registerUnbound) throw new Error('cache-live-control: $.command.register is not available in this mode: no session is bound in this process (the REPL has not mounted and no headless session is built); catch it and carry on'); if (controls.registerFails) throw new Error('register refused'); return { command: 'cache' }; } },
     agent: { list: async () => { if (controls.listingFails) throw new Error('agent list refused'); return []; } },
@@ -259,4 +261,27 @@ test('a warning row never reaches the screen, nor its log line', async () => {
   expect(warnings.map((r) => r.event)).toContain('resume-check-failed');
   expect(a.screen.filter((s) => s.includes('checking the resume'))).toEqual([]);
   expect(a.screen.filter((s) => s.includes('plugin log '))).toEqual([]);
+});
+test.each([
+  { name: 'writes that finish first', work: 'resolve', sleep: 'hold', dispatch: 'live', result: undefined, waits: [{ ms: 500, stopped: true }] },
+  { name: 'writes held past the bound', work: 'hold', sleep: 'resolve', dispatch: 'live', result: undefined, waits: [{ ms: 500, stopped: true }] },
+  { name: 'a dispatch aborted before it', work: 'hold', sleep: 'hold', dispatch: 'aborted', result: undefined, waits: [] },
+  { name: 'a dispatch aborted during it', work: 'hold', sleep: 'hold', dispatch: 'aborts', result: undefined, waits: [{ ms: 500, stopped: true }] },
+  { name: 'no dispatch signal', work: 'resolve', sleep: 'hold', dispatch: 'none', result: undefined, waits: [{ ms: 500, stopped: true }] },
+  { name: 'a bound wait that fails', work: 'hold', sleep: 'reject', dispatch: 'live', result: 'bound wait failed: clock gone', waits: [{ ms: 500, stopped: true }] },
+  { name: 'writes that fail', work: 'reject', sleep: 'hold', dispatch: 'live', result: 'final flush failed: disk gone', waits: [{ ms: 500, stopped: true }] },
+])('session end flush with $name ends at once, its wait stopped', async ({ work, sleep, dispatch, result, waits }) => {
+  const signal = new AbortController(); if (dispatch === 'aborted') signal.abort();
+  const seen: { ms: number; signal: AbortSignal }[] = [];
+  const flush = endFlush(work === 'resolve' ? Promise.resolve() : work === 'reject' ? Promise.reject(new Error('disk gone')) : new Promise(() => {}), (ms, s) => {
+    seen.push({ ms, signal: s });
+    if (sleep === 'resolve') return Promise.resolve();
+    if (sleep === 'reject') return Promise.reject(new Error('clock gone'));
+    // A wait whose time never comes: only its abort ends it.
+    return new Promise<void>((_resolve, reject) => { s.addEventListener('abort', () => reject(s.reason), { once: true }); });
+  }, dispatch === 'none' ? undefined : signal.signal);
+  if (dispatch === 'aborts') signal.abort();
+  let ended: unknown = 'held'; void flush.then((r) => { ended = r; });
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  expect({ ended, waits: seen.map((w) => ({ ms: w.ms, stopped: w.signal.aborted })) }).toEqual({ ended: result, waits });
 });
