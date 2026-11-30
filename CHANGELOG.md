@@ -2,6 +2,12 @@
 
 Every release of cache-live-control. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `cache-live-control--v<version>`, with a GitHub release carrying the section below.
 
+## [0.9.0] — 2026-12-01
+
+### Added
+
+- An anonymous install count: at each session start the plugin sends at most one ping per UTC day, in the background, so the project can count real installs; the session start never waits for it. The ping carries a random id (a UUIDv4 generated once and kept in `${XDG_STATE_HOME:-$HOME/.local/state}/cache-live-control/install-id`), the plugin's version, the OS and CPU architecture, and whether it is the first ping (`install`) or a later one (`daily`); no prompt, path, setting or session data. The start that creates the id says once on screen that the count is on. Set `CACHE_LIVE_CONTROL_INSTALL_PING_OFFLINE=1` or `DO_NOT_TRACK=1` to turn it off: nothing is sent and no file is created. Nothing is sent under CI (`CI` or `GITHUB_ACTIONS=true`). A failed ping is logged as an `install-ping-failed` warning and not retried until the next session start. README § Install count has the details.
+
 ## [0.8.2] — 2026-11-29
 
 ### Changed

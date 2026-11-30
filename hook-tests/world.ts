@@ -13,7 +13,8 @@ export type World = ReturnType<typeof world>;
 
 export function world(on: On, initial: Record<string, string> = {}) {
   // Keep-warm shares the plugin's hooks module; these tests are the TTL control's, so it stays off, over a store and a status line that answer.
-  const env = new Map(Object.entries({ CACHE_LIVE_CONTROL_KEEPWARM: '0', ...initial }));
+  // The install count is off too: no ping's process or request may reach what these tests record.
+  const env = new Map(Object.entries({ CACHE_LIVE_CONTROL_KEEPWARM: '0', CACHE_LIVE_CONTROL_INSTALL_PING_OFFLINE: '1', ...initial }));
   mock.store(on);
   on('ui.status', async () => ({ value: undefined }) as never);
   // The kit cannot execute host processes. Capture the real append argv;
