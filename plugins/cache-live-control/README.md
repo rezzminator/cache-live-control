@@ -15,6 +15,6 @@ Sub-agent cache protection, every piece off by default: `resumeGuard` (`warn` or
 
 Keep-warm: while the chat or a waiting sub-agent waits on background work, a visible, capped, budgeted poke keeps its prompt cache from lapsing (`/keepwarm [on|off|status]`, options `keepwarm` and `keepwarmMaxPokes`, `keepwarmMinContext`, `keepwarmSubagents`, `keepwarmSubagentMinContext`).
 
-It requires `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1`. The full documentation, the precedence table and the cost note live in the repository: https://github.com/rezzminator/cache-live-control
+It requires `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1`. It sends one anonymous install count a day at most (a random id, the version, the OS and arch); `CACHE_LIVE_CONTROL_INSTALL_PING_OFFLINE=1` or `DO_NOT_TRACK=1` turns it off. The full documentation, the precedence table and the cost note live in the repository: https://github.com/rezzminator/cache-live-control
 
 Built and maintained with [Professor](https://github.com/rezzminator/professor).

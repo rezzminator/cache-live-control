@@ -72,6 +72,8 @@ claude plugin install cache-live-control@professor
 `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` also works in the `env` block of
 `settings.json`. Then type `/cache` in any chat.
 
+Optional: to send no anonymous install count, set `CACHE_LIVE_CONTROL_INSTALL_PING_OFFLINE=1` (or `DO_NOT_TRACK=1`) in the environment Claude Code starts with: your shell profile, or the `env` block of `~/.claude/settings.json`. See [Install count](#install-count).
+
 > **Early access.** This plugin is built on Claude Code's function hooks,
 > an early-access surface that may change between releases. It is tested on
 > Claude Code 2.1.316, the version CI pins: `CLAUDE_CODE_VERSION` in
@@ -696,6 +698,23 @@ bad value is named by `/cache`
 party stays automatic: the option does not stand in for it.
 
 The plugin is standalone: it depends on no launcher.
+
+## Install count
+
+At each session start, cache-live-control sends at most one anonymous ping per UTC day, in the
+background, to `https://install-ping.rezzminator.workers.dev/v1/ping`, so the project can count real installs; the
+session start never waits for it. The ping carries exactly: a random id (a UUIDv4 generated once and kept in
+`${XDG_STATE_HOME:-$HOME/.local/state}/cache-live-control/install-id`, never derived from the machine or you), the product
+`cache-live-control`, the version from the plugin's manifest, the OS and CPU architecture (read with `uname -s -m`), an
+empty plugin list, and the event: `install` until a ping is stored, `daily` after that. The day of the last stored
+ping is kept beside the id in `install-ping-day`; both files are private (0600, in a 0700 directory). The counter
+stores one row per day and id, with the country Cloudflare places the request in (a two-letter code); it never stores your IP address, user name or request headers, and the ping carries
+no prompt, path, setting or session data. The start that creates the id says once on screen that the count is on.
+
+Set `CACHE_LIVE_CONTROL_INSTALL_PING_OFFLINE=1` or `DO_NOT_TRACK=1` (any value but `0` or `false`) to turn it off: nothing
+is sent and no file is created. Nothing is sent under CI (`CI` set to anything but `0` or `false`, or
+`GITHUB_ACTIONS=true`) or from cache-live-control's own tests. A failed ping is logged as an `install-ping-failed` warning
+and not retried until the next session start.
 
 ## ❓ FAQ
 

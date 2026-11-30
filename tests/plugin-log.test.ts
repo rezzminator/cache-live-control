@@ -21,7 +21,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 
 const exec = promisify(execFile);
 async function contents(path: string) {
@@ -105,6 +105,21 @@ test.each([
   const rows = text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ level, event, where: `hooks/cache-live-control.ts#${where}`, session: 'log-session', detail: { error: cause } });
+});
+
+test('real adapter logs a failed install ping as one warning row per session start and still starts the session', async () => {
+  const home = await temp(); const a = adapter({ HOME: home });
+  a.controls.readFails = (name) => name === 'DO_NOT_TRACK';
+  const error = 'read refused';
+  const detail = { step: 'env', endpoint: 'https://install-ping.rezzminator.workers.dev/v1/ping', path: '', error };
+  const row = ['install-ping-failed', `cache-live-control: install ping failed at env: ${error}; nothing is sent until the next session start`, detail];
+  const failed = async () => (await contents(join(home, '.local/state/cache-live-control/logs/warnings.jsonl'))).split('\n').filter(Boolean).map((line) => JSON.parse(line)).map((r) => [r.event, r.msg, r.detail]);
+  expect(await a.emit('session.start', { cwd: '.' })).toEqual({ cwd: '.' });
+  await vi.waitFor(async () => { expect(await failed()).toEqual([row]); }, { timeout: 2000 });
+  // The next session start of the same plugin load tries again.
+  await a.emit('session.start', { cwd: '.' });
+  await vi.waitFor(async () => { expect(await failed()).toEqual([row, row]); }, { timeout: 2000 });
+  await a.end();
 });
 
 test('real adapter writes forced error and resume warning under configured root and HOME fallback', async () => {
