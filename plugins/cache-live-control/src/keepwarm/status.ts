@@ -1,4 +1,4 @@
-import type { Ttl, TtlSource } from './ttl';
+import type { Ttl, TtlSource, TtlResolution } from './ttl';
 import type { WaitItem } from './waits';
 import type { BudgetLedger, ClosedLedger, SessionLedger } from './budget';
 import type { ReasonCode } from './decision';
@@ -51,8 +51,14 @@ export function formatOutcome(outcome: ClosedLedger): string {
 }
 
 export interface PokeItem { id: string; kind: string; label: string; firstSeenAt: number }
-/** The visible poke, the same in the main chat and a sub-agent: one bullet per pending item, its real id and sanitized label. */
-export function pokeMessage({ n, max, now, items }: { n: number; max: number; now: number; items: readonly PokeItem[] }): string {
+/** The tool forward-compaction registers; its name is the whole contract with that plugin. */
+export const POKE_COMPACT_TOOL = 'mcp__forward-compaction__forward_compaction';
+/** Whether a main-chat poke asks for a 1h compaction: the tool is callable now (`null`: the list failed), the main cache is not 1h already,
+ * and `FORCE_PROMPT_CACHING_5M` does not pin it to 5m, where the compaction could never reach the hour and every poke would ask again. */
+export function pokeCompact({ tools, ttl }: { tools: readonly string[] | null; ttl: TtlResolution }): boolean { return ttl.ttl !== '1h' && ttl.source !== 'force-5m' && !!tools?.includes(POKE_COMPACT_TOOL); }
+/** The visible poke, the same in the main chat and a sub-agent: one bullet per pending item, its real id and sanitized label; `compact` adds the
+ * 1h compaction line (`pokeCompact`), which a sub-agent's poke never carries. */
+export function pokeMessage({ n, max, now, items, compact }: { n: number; max: number; now: number; items: readonly PokeItem[]; compact: boolean }): string {
   const bullets = items.map(i => `- ${i.kind === 'monitor' ? 'Monitor' : i.kind} \`${i.id}\`: ${i.label || 'your background work'}, pending ${duration(now - i.firstSeenAt)}`);
-  return [`Keep-warm poke ${n}/${max}: your prompt cache was about to expire, so this message keeps it warm while you wait on:`, ...bullets, 'If any of these is stale or was started by accident, stop it now. Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.'].join('\n');
+  return [`Keep-warm poke ${n}/${max}: your prompt cache was about to expire, so this message keeps it warm while you wait on:`, ...bullets, 'If any of these is stale or was started by accident, stop it now.', ...(compact ? ['If you will still be waiting at the next poke, call forward_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.'] : []), 'Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.'].join('\n');
 }

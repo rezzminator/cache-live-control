@@ -93,12 +93,19 @@ OWN_PREFIX = 'CACHE_LIVE_CONTROL_'
 # The longest a lane waits for its chat's first reply, as the launch's own await did.
 AWAIT = 180
 
-def start_chat(socket, cwd, prompt, env, claude='claude'):
-    """Starts the lane's claude detached in its own tmux server, which takes env as its environment. A tmux client
-    message holds far less than a launch prompt, so the prompt file reaches claude through sh as one argv element."""
+def start_chat(socket, cwd, prompt, env, claude='claude', settings='{}'):
+    """Starts the lane's claude detached in its own tmux server, which takes env as its environment, with settings as
+    its --settings. A tmux client message holds far less than a launch prompt, so the prompt file reaches claude through
+    sh as one argv element."""
     return run(['tmux', '-f', os.devnull, '-L', socket, 'new-session', '-d', '-s', socket, '-x', '200', '-y', '50',
-                '-c', str(cwd), 'sh', '-c', 'exec "$2" --model claude-haiku-5-5 --effort low "$(cat "$1")"', 'sh',
-                str(prompt), claude], env=env)
+                '-c', str(cwd), 'sh', '-c', 'exec "$2" --model claude-haiku-5-5 --effort low --settings "$3" "$(cat "$1")"', 'sh',
+                str(prompt), claude, settings], env=env)
+
+def lane_settings(seat):
+    """The lane chat's --settings: every forward-compaction plugin the seat enables, off. The main poke asks a chat
+    with that plugin's tool to compact, and a lane chat that compacts is void."""
+    return json.dumps({'enabledPlugins': {key: False for key, on in (seat.get('enabledPlugins') or {}).items()
+                                          if on and key.startswith('forward-compaction@')}})
 
 def trust_dialog(screen):
     # Claude Code's folder-trust dialog: its confirm row with a cancel row; a prompt quoting one phrase is not it.
@@ -313,7 +320,7 @@ def lane(args, output, mode, seconds=755, enabled=True, action=None, cache='5m',
     failure = None
     try:
         socket = name
-        launched = start_chat(socket, args.cwd, prompt, env, args.claude)
+        launched = start_chat(socket, args.cwd, prompt, env, args.claude, lane_settings(seat_settings()))
         (directory / 'launch.txt').write_text(launched.stdout + launched.stderr)
         if launched.returncode:
             raise RuntimeError('ERROR launch: ' + launched.stderr)

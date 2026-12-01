@@ -13,7 +13,7 @@ function register(on: On, options: PluginOptions) {
   on('session.end', ($, e, next) => keepwarmSessionEnd($, e, next, s));
   on('turn.step', async function* ($, e, next) { return yield* keepwarmTurnStep($, e, next, s); });
 }
-export const pokeText = (n: string, bullets: string) => `Keep-warm poke ${n}: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n${bullets}\nIf any of these is stale or was started by accident, stop it now. Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.`;
+export const pokeText = (n: string, bullets: string, compact = false) => `Keep-warm poke ${n}: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n${bullets}\nIf any of these is stale or was started by accident, stop it now.\n${compact ? 'If you will still be waiting at the next poke, call forward_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.\n' : ''}Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.`;
 export class Harness {
   debug: string[] = []; now = 1792247410124; status: string | undefined; statuses: (string | undefined)[] = []; toasts: string[] = [];
   handlers = new Map<string, { matcher: Record<string, unknown>; fn: Function }[]>();
@@ -21,7 +21,7 @@ export class Harness {
   messages: { role: string; text: string; toolUses: unknown[] }[] = [];
   sends: { to: { agentId: string }; text: string }[] = []; sendImpl: ((input: any) => Promise<any>) | null = null;
   submits: { text: string; asUser?: true }[] = []; submitImpl: ((input: any) => Promise<any>) | null = null; lists = 0; writes: string[] = []; paths: string[] = []; realRun = false; values = new Map<string, unknown>(); commands: unknown[] = [];
-  draft = ''; id = 'session-1'; env: Record<string, string> = {}; loadError: unknown;
+  draft = ''; id = 'session-1'; tools: string[] = []; toolsError: Error | null = null; env: Record<string, string> = {}; loadError: unknown;
   agents = [{ id: 'a', status: 'waiting' }]; writeError: Error | null = null; writeImpl: (() => Promise<void>) | null = null; storeError: Error | null = null;
   pokeUsage = { input_tokens: 25, output_tokens: 3, cache_read_input_tokens: 49745, cache_creation_input_tokens: 807, model: 'claude-haiku-5-5' };
   engine: EngineInterface;
@@ -42,6 +42,7 @@ export class Harness {
       prompt: { read: async () => ({ text: this.draft }), submit: async (input: any) => { this.submits.push(input); return this.submitImpl ? this.submitImpl(input) : { text: input.text }; } },
       session: { id: async () => this.id, messages: async () => this.messages, send: async (input: any) => { this.sends.push(input); return this.sendImpl ? this.sendImpl(input) : { isDelivered: true }; } },
       agent: { list: async () => { this.lists++; return this.agents; } },
+      tool: { list: async () => { if (this.toolsError) throw this.toolsError; return this.tools.map(name => ({ name, description: '' })); } },
       store: { get: async (key: string) => { if (this.storeError) throw this.storeError; return this.values.get(key); }, set: async (key: string, value: unknown) => { if (this.storeError) throw this.storeError; this.values.set(key, value); }, keys: async () => { if (this.storeError) throw this.storeError; return [...this.values.keys()]; }, delete: async (key: string) => { if (this.storeError) throw this.storeError; this.values.delete(key); } },
       command: { register: (value: unknown) => this.commands.push(value) },
       ui: { log: (text: string) => this.debug.push(text), status: (text: string | undefined) => { this.status = text; this.statuses.push(text); }, toast: (text: string) => this.toasts.push(text), invalidate: () => {},  },
@@ -96,11 +97,12 @@ export class Harness {
     await this.emit('turn.complete', { agentId: id, turnId: 'warm-' + id, reason: 'answer', durationMs: 100, usage, answer: 'K' });
   }
   /** The main chat's visible poke turn as Claude Code runs it: the plugin's submit, the turn, its Stop and its completion. */
-  async pokeReply({ usage = this.pokeUsage as any, tasks = undefined as unknown, reason = 'answer', order = 'stop-first', hook = true, compact = undefined as 'auto' | undefined } = {}) {
+  async pokeReply({ usage = this.pokeUsage as any, tasks = undefined as unknown, reason = 'answer', order = 'stop-first', hook = true, compact = undefined as 'auto' | undefined, compactEnv = {} as Record<string, string> } = {}) {
     const text = this.submits.at(-1)!.text, turnId = 'poke-' + this.submits.length;
     if (hook) await this.emit('prompt.submit', { text, origin: { kind: 'plugin', name: 'cache-live-control' } });
     await this.emit('turn.start', { turnId, text });
-    if (compact) await this.emit('session.compact', { trigger: compact, messages: [] });
+    // A compaction may set Claude Code's TTL variables inside the turn, as forward-compaction's 1h compaction does.
+    if (compact) { Object.assign(this.env, compactEnv); await this.emit('session.compact', { trigger: compact, messages: [] }); }
     await this.step(usage ?? this.pokeUsage, undefined, turnId);
     const complete = () => this.emit('turn.complete', { turnId, reason, durationMs: 100, ...(usage ? { usage } : {}), answer: 'waiting' });
     if (order === 'complete-first') { await complete(); await this.stop(tasks); } else { await this.stop(tasks); await complete(); }
