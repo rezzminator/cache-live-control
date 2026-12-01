@@ -68,16 +68,16 @@ test('with no directory resolvable logging is off, said once', async () => {
   expect(h.toasts.filter(t => t.includes('plugin log'))).toHaveLength(1); expect(h.writes).toHaveLength(0); expect(h.submits).toHaveLength(1);
 });
 
-test('a busy chat with no wait writes its load row to debug and no step, cancel or repeated skipped-compaction row', async () => {
+test('a busy chat with no wait writes its load, first skipped-compaction and no-spend step rows to debug and no cancel or repeated skipped-compaction row', async () => {
   const h = new Harness({}, { PLUGIN_LOG_DIR: 'logs' }); await h.start();
   await h.step(); await h.emit('session.receive', { text: 'next' }); await h.step(); await h.emit('prompt.submit', { text: 'typed' }); await h.step();
   await h.emit('session.compact', { trigger: 'auto', messages: [] }, { skip: 'vetoed' }); await h.emit('session.compact', { trigger: 'auto', messages: [] }, { skip: 'vetoed' });
   await h.stop([]); await h.step(); await h.stop(); await h.step();
   expect(h.writes.map((w, i) => [h.paths[i], JSON.parse(w).event, JSON.parse(w).detail.outcome ?? JSON.parse(w).detail.reason])).toEqual([
     ['logs/cache-live-control/debug.jsonl', 'loaded', 'idle'],
-    ['logs/cache-live-control/info.jsonl', 'compact', 'skipped'],
+    ['logs/cache-live-control/debug.jsonl', 'compact', 'skipped'],
     ['logs/cache-live-control/info.jsonl', 'decision', 'eligible'],
-    ['logs/cache-live-control/info.jsonl', 'step', 'busy'],
+    ['logs/cache-live-control/debug.jsonl', 'step', 'busy'],
   ]);
 });
 

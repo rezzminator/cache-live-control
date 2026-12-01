@@ -15,11 +15,13 @@ export function metaRow(r: LogRow): LogRow {
 export interface RowFacts { standing: boolean; skippedWritten: boolean }
 /** The level file a row goes to, or null for none. A failure is an error; a step or cancel with no wait or poke standing, and a
  * nothing-pending decision over no item, change nothing and are written nowhere; a skipped compaction is written once a session;
- * the load row is debug. The no-op rows were most of the log's volume. */
+ * the load row, and a step or skipped compaction over no item and no spend, are debug. The no-op rows were most of the log's volume. */
 export function rowLevel(r: LogRow, facts: RowFacts): 'error' | 'info' | 'debug' | null {
   if (r.event === 'agent-list-failed' || r.reason === 'poke-failed' || r.reason === 'timer-failed' || r.reason === 'inventory-unknown') return 'error';
   if ((r.event === 'step' || r.event === 'cancel') && !facts.standing) return null;
   if (r.event === 'decision' && r.reason === 'nothing-pending' && r.items.length === 0) return null;
   if (r.event === 'compact' && r.outcome === 'skipped' && facts.skippedWritten) return null;
-  return r.event === 'LOADED' ? 'debug' : 'info';
+  if (r.event === 'LOADED') return 'debug';
+  const idle = r.items.length === 0 && r.spent === 0;
+  return idle && (r.event === 'step' || (r.event === 'compact' && r.outcome === 'skipped')) ? 'debug' : 'info';
 }
