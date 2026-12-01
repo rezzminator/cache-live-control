@@ -1,282 +1,383 @@
-/// <reference path="../types/claude-code.d.ts" />
-// The adapter's wiring onto the plugin-log module: which doors log at which level, and what reaches the
-// screen. The module itself (rows, rotation, the queue) is the plugin's own.
-import type { EngineInterface, On, PluginOptions } from 'claude-code';
-import { cacheState, cacheSessionStart, cachePromptSubmit, cacheTurnStart, cacheTurnStep, cacheTurnComplete, cacheSessionCompact, cacheSessionEnd, registerCache } from '../plugins/cache-live-control/hooks/cache-live-control.ts';
-function register(on: On, options: PluginOptions) {
-  // This adapter alone, as plugin.ts registers it beside the other one.
-  const st = cacheState(options);
-  registerCache(on, st);
-  on('session.start', ($, e, next) => cacheSessionStart($, e, next, st));
-  on('prompt.submit', ($, e, next) => cachePromptSubmit($, e, next, st));
-  on('turn.start', ($, e, next) => cacheTurnStart($, e, next, st));
-  on('turn.complete', ($, e, next) => cacheTurnComplete($, e, next, st));
-  on('session.compact', ($, e, next) => cacheSessionCompact($, e, next, st));
-  on('session.end', ($, e, next) => cacheSessionEnd($, e, next, st));
-  on('turn.step', async function* ($, e, next) { return yield* cacheTurnStep($, e, next, st); });
-}
-import { endFlush } from '../plugins/cache-live-control/src/plugin-log.ts';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, it, test } from 'vitest';
+import { appendArgv, levelRow, PLUGIN_LOG_CAP_BYTES, PLUGIN_LOG_HOLD_ROWS, PluginLogQueue, runAborted, endFlush, type PluginLogIo } from '../plugins/cache-live-control/src/plugin-log';
 
 const exec = promisify(execFile);
-async function contents(path: string) {
-  try { return await readFile(path, 'utf8'); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw error; }
-}
+const TIMEOUT = '$.process.run failed: $.process.run(/bin/sh) aborted: still running after 15000ms';
 const dirs: string[] = [];
-afterEach(async () => { await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true }))); });
-async function temp() { const d = await mkdtemp(join(tmpdir(), 'cache-plugin-log-')); dirs.push(d); return d; }
-const fields = { plugin: 'cache-live-control', where: 'hooks/cache-live-control.ts#runCommand' };
-async function run(argv: readonly string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
-  try { const { stdout, stderr } = await exec(argv[0]!, argv.slice(1), { timeout: 5000, ...options }); return { exitCode: 0, stdout, stderr }; }
-  catch (error) { const e = error as Error & { code?: number; stdout?: string; stderr?: string }; return { exitCode: typeof e.code === 'number' ? e.code : 1, stdout: e.stdout ?? '', stderr: e.stderr ?? e.message }; }
-}
+afterEach(async () => { await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))); });
+const fresh = async () => { const dir = await mkdtemp(join(tmpdir(), 'plugin-log-v2-')); dirs.push(dir); return dir; };
 
-// The engine's kit forbids Node imports. Exercise its same hook registration
-// here with the real process backend; kit tests separately pin host dispatch.
-function adapter(initial: Record<string, string>, options: Record<string, string | boolean> = {}) {
-  const env = new Map(Object.entries(initial));
-  const logs: string[] = [];
-  /** The lines `$.ui.log` puts on screen: every line but one sent `to: 'debug'`. */
-  const screen: string[] = [];
-  const controls = {
-    uiFails: false, processFails: false, ttlFails: false, listingFails: false, clockFails: false, toastFails: false, registerFails: false, registerUnbound: false,
-    now: 1_000_000_000_000,
-    readFails: (_name: string): boolean => false,
-    writeFails: (_name: string): boolean => false,
+const row = (event: string, level: 'error' | 'warning' | 'info' | 'debug' = 'info') => levelRow({ plugin: 'p', level, event, msg: event, where: 'test', session: 's1' }, Date.parse('2026-12-01T10:00:00.000Z'));
+const nowEpoch = () => Math.floor(Date.now() / 1000);
+const lines = async (path: string) => { try { return (await readFile(path, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line).event); } catch (error: any) { if (error.code === 'ENOENT') return []; throw error; } };
+
+/** A pid that has exited: a finished child's. */
+const deadPid = async () => Number((await exec('/bin/sh', ['-c', 'echo $$'])).stdout.trim());
+
+/** The real host doors over Node: /bin/sh runs for real; `path` prepends a directory to PATH. */
+function nodeIo(opts: { path?: string; runs?: (string | undefined)[] } = {}): PluginLogIo {
+  return {
+    run: async (argv, cwd) => {
+      opts.runs?.push(cwd);
+      const env = { ...process.env, ...(opts.path ? { PATH: `${opts.path}:${process.env.PATH}` } : {}) };
+      try { const out = await exec(argv[0]!, argv.slice(1), { cwd, env }); return { exitCode: 0, ...out }; }
+      catch (error: any) { return { exitCode: typeof error.code === 'number' ? error.code : 1, stdout: error.stdout ?? '', stderr: error.stderr ?? String(error) }; }
+    },
+    read: (path) => readFile(path, 'utf8'),
+    stat: (path) => stat(path),
   };
-  type Handler = (engine: EngineInterface, e: Record<string, unknown>, next: unknown) => unknown;
-  const handlers = new Map<string, Handler>();
-  const on = ((name: string, ...args: unknown[]) => { handlers.set(name, args.at(-1) as Handler); }) as On;
-  const engine = {
-    env: { get: async (name: string) => { if (controls.readFails(name)) throw new Error('read refused'); return env.get(name); }, set: async (name: string, value?: string) => {
-      if (controls.writeFails(name)) throw new Error('write refused');
-      if (controls.ttlFails && name === 'CLAUDE_CODE_PROMPT_CACHE_TTL') throw new Error('TTL write refused');
-      if (value === undefined) env.delete(name); else env.set(name, value);
-    } },
-    // This clock never moves: a wait ends only by its abort.
-    clock: { now: async () => { if (controls.clockFails) throw new Error('clock refused'); return controls.now; }, sleep: (_ms: number, options?: { signal?: AbortSignal }) => new Promise<void>((_resolve, reject) => { options?.signal?.addEventListener('abort', () => reject(options.signal!.reason), { once: true }); }) },
-    session: { id: async () => 'log-session' },
-    command: { register: async () => { if (controls.registerUnbound) throw new Error('cache-live-control: $.command.register is not available in this mode: no session is bound in this process (the REPL has not mounted and no headless session is built); catch it and carry on'); if (controls.registerFails) throw new Error('register refused'); return { command: 'cache' }; } },
-    agent: { list: async () => { if (controls.listingFails) throw new Error('agent list refused'); return []; } },
-    ui: { log: (text: string, init?: { to?: string }) => { if (controls.uiFails) throw new Error('screen refused'); logs.push(text); if (init?.to !== 'debug') screen.push(text); }, toast: () => { if (controls.toastFails) throw new Error('toast refused'); } },
-    process: { run: async (argv: readonly string[]) => {
-      if (controls.processFails) throw new Error('append refused');
-      return run(argv);
-    } },
-  } as unknown as EngineInterface;
-  register(on, options);
-  async function emit(name: string, e: Record<string, unknown>, next: (e: Record<string, unknown>) => Promise<Record<string, unknown>> = async (e) => e) {
-    return await handlers.get(name)!(engine, e, next) as Record<string, unknown>;
-  }
-  const end = () => emit('session.end', { reason: 'clear', sessionId: 's', resume: {} });
-  const command = (args: string) => emit('command.run', { command: 'cache', args });
-  async function step(agentId?: string, tokens = 187_000) {
-    const next = async function* () { yield { kind: 'text', text: 'hello' }; return { usage: agentId === undefined ? null : { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: tokens, model: 'haiku' } }; };
-    const stream = handlers.get('turn.step')!(engine, { ...(agentId === undefined ? {} : { agentId }) }, next) as AsyncGenerator;
-    for (;;) { const item = await stream.next(); if (item.done) return item.value; }
-  }
-  const removeProcess = () => { delete (engine as Partial<EngineInterface>).process; };
-  return { emit, end, command, step, controls, logs, screen, env, removeProcess };
 }
 
-test.each([
-  { level: 'error', event: 'registering-cache-failed', where: 'startSession', cause: 'register refused' },
-  { level: 'warning', event: 'resume-check-failed', where: 'checkSend', cause: 'agent list refused' },
-])('real adapter queues $level before a throwing screen', async ({ level, event, where, cause }) => {
-  const home = await temp(); const a = adapter({ HOME: home });
-  if (level === 'warning') {
-    await a.emit('session.start', { cwd: '.' });
-    await a.command('guard warn');
-    a.controls.listingFails = true;
-  } else a.controls.registerFails = true;
-  a.controls.uiFails = true;
-  const action = level === 'error'
-    ? a.emit('session.start', { cwd: '.' })
-    : a.emit('tool.call', { tool: 'SendMessage', to: 'unknown', message: 'sent' });
-  await expect(action).rejects.toThrow('screen refused');
-  await a.end();
-  const text = await contents(join(home, `.local/state/cache-live-control/logs/${level === 'error' ? 'errors' : 'warnings'}.jsonl`));
-  const rows = text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  expect(rows).toHaveLength(1);
-  expect(rows[0]).toMatchObject({ level, event, where: `hooks/cache-live-control.ts#${where}`, session: 'log-session', detail: { error: cause } });
+/** A `sleep` on PATH that records each call and runs `then` (a shell line) instead of sleeping. */
+async function fakeSleep(then: string) {
+  const bin = await fresh();
+  const calls = join(bin, 'calls');
+  await writeFile(join(bin, 'sleep'), `#!/bin/sh\nprintf 'x' >> '${calls}'\n${then}\n`);
+  await chmod(join(bin, 'sleep'), 0o755);
+  return { bin, slept: async () => { try { return (await readFile(calls, 'utf8')).length; } catch { return 0; } } };
+}
+
+describe('plugin log writer', () => {
+  it('an uncontended append execs only mv, its release: every other step is a builtin or a fork', async () => {
+    const dir = await fresh();
+    await writeFile(join(dir, 'info.jsonl'), row('zero'));
+    const argv = appendArgv(dir, 'p', { epoch: nowEpoch(), id: 'b1', over: [] }, [row('one'), row('two', 'warning')]);
+    const { stderr } = await exec('/bin/sh', ['-x', ...argv.slice(1)], { cwd: '/' });
+    const words = [...new Set(stderr.split('\n').filter((line) => line.startsWith('+')).map((line) => line.replace(/^\++\s*/, '').split(/\s+/)[0]!).filter((word) => word !== '' && !word.includes('=')))];
+    expect(words.length).toBeGreaterThan(5);
+    const execs: string[] = [];
+    for (const word of words) if (/ is \//.test((await exec('/bin/sh', ['-c', 'command -V "$1" 2>&1 || :', 'sh', word])).stdout)) execs.push(word);
+    expect(execs, stderr).toEqual(['mv']);
+    expect(stderr.split('\n').filter((line) => /^\++\s*mv /.test(line))).toHaveLength(1);
+    expect(stderr.split('\n').filter((line) => /^\++\s*(date|cat|mkdir|rm|wc)\b/.test(line))).toEqual([]);
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['zero', 'one']);
+    expect(await lines(join(dir, 'warnings.jsonl'))).toEqual(['two']);
+    expect(await readdir(dir)).toEqual(expect.not.arrayContaining(['.lock']));
+    expect((await readFile(join(dir, '.lock.released'), 'utf8')).replace(/^[0-9]+ /, '')).toBe(`${argv[6]} b1 done\n`);
+  });
+
+  it('runs the writer in / for an absolute directory, the session directory for a relative one', async () => {
+    const runs: (string | undefined)[] = [];
+    const dir = await fresh();
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one'));
+    expect(await queue.flush(nodeIo({ runs }))).toEqual({ held: 0, lost: 0 });
+    const relative = new PluginLogQueue('rel-logs', 'p'); relative.add(row('one'));
+    await relative.flush({ ...nodeIo({ runs }), run: async (_argv, cwd) => (runs.push(cwd), { exitCode: 0, stdout: '', stderr: '' }) });
+    expect(runs).toEqual(['/', undefined]);
+  });
+
+  it.each([
+    ['killed after its append (lock reads its token done): not queued again', true, 0],
+    ['killed before its append (lock reads its bare token): queued again', false, 1],
+  ])('a timed-out batch %s, every row on disk once', async (_name, done, held) => {
+    const dir = await fresh();
+    const dead = await deadPid();
+    const real = nodeIo();
+    const queue = new PluginLogQueue(dir, 'p');
+    queue.add(row('one'));
+    const killed: PluginLogIo = {
+      ...real,
+      run: async (argv, cwd) => {
+        if (done) { const out = await real.run(argv, cwd); expect(out.exitCode).toBe(0); }
+        await writeFile(join(dir, '.lock'), `${dead} ${argv[6]} ${argv[7]}${done ? ' done' : ''}\n`);
+        throw new Error(TIMEOUT);
+      },
+    };
+    expect(await queue.flush(killed)).toEqual({ held, lost: 0 });
+    queue.add(row('two'));
+    expect(await queue.flush(real)).toEqual({ held: 0, lost: 0 });
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['one', 'two']);
+    // The next writer broke the dead holder's lock; a done token it broke is kept aside as the batch's proof.
+    expect((await readdir(dir)).sort()).toEqual(done ? ['.lock.done', '.lock.released', 'info.jsonl'] : ['.lock.released', 'info.jsonl']);
+  });
+
+  it('a real writer whose release exec never ran leaves its token done: the timed-out batch is not queued again', async () => {
+    const dir = await fresh();
+    // An mv that never moves: the exec stall that kills the run after its append.
+    const stalled = await fresh();
+    await writeFile(join(stalled, 'mv'), '#!/bin/sh\nexit 0\n'); await chmod(join(stalled, 'mv'), 0o755);
+    const real = nodeIo({ path: stalled });
+    let token = '';
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one'));
+    const killed: PluginLogIo = { ...real, run: async (argv, cwd) => { expect((await real.run(argv, cwd)).exitCode).toBe(0); token = `${argv[6]} ${argv[7]} done`; throw new Error(TIMEOUT); } };
+    expect(await queue.flush(killed)).toEqual({ held: 0, lost: 0 });
+    expect((await readFile(join(dir, '.lock'), 'utf8')).replace(/^[0-9]+ /, '')).toBe(`${token}\n`);
+    queue.add(row('two'));
+    expect(await queue.flush(nodeIo())).toEqual({ held: 0, lost: 0 });
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['one', 'two']);
+  });
+
+  it('a batch killed after its append is not queued again once another writer broke its done lock', async () => {
+    const dir = await fresh();
+    // An mv that never moves: the exec stall that kills the run after its append, its shell then gone.
+    const stalled = await fresh();
+    await writeFile(join(stalled, 'mv'), '#!/bin/sh\nexit 0\n'); await chmod(join(stalled, 'mv'), 0o755);
+    const real = nodeIo({ path: stalled });
+    const other = new PluginLogQueue(dir, 'p'); other.add(row('two'));
+    let second: unknown;
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one'));
+    const killed: PluginLogIo = { ...real, run: async (argv, cwd) => {
+      expect((await real.run(argv, cwd)).exitCode).toBe(0);
+      // Before the killed run's JS looks, another session's writer breaks the dead holder's lock and appends.
+      second = await other.flush(nodeIo());
+      throw new Error(TIMEOUT);
+    } };
+    expect(await queue.flush(killed)).toEqual({ held: 0, lost: 0 });
+    expect(second).toEqual({ held: 0, lost: 0 });
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['one', 'two']);
+  });
+
+  it('a batch whose run is aborted after its release is not queued again: its token reads done in .lock.released', async () => {
+    const dir = await fresh();
+    const real = nodeIo();
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one'));
+    const late: PluginLogIo = { ...real, run: async (argv, cwd) => { expect((await real.run(argv, cwd)).exitCode).toBe(0); throw new Error(TIMEOUT); } };
+    expect(await queue.flush(late)).toEqual({ held: 0, lost: 0 });
+    queue.add(row('two'));
+    expect(await queue.flush(real)).toEqual({ held: 0, lost: 0 });
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['one', 'two']);
+  });
+
+  it('an aborted batch the lock proves written re-arms the streak: the next failure reports its error again', async () => {
+    const dir = await fresh();
+    const dead = await deadPid();
+    const real = nodeIo();
+    const failing: PluginLogIo = { ...real, run: async () => { throw new Error('spawn denied'); } };
+    const killed: PluginLogIo = { ...real, run: async (argv, cwd) => {
+      expect((await real.run(argv, cwd)).exitCode).toBe(0);
+      await writeFile(join(dir, '.lock'), `${dead} ${argv[6]} ${argv[7]} done\n`);
+      throw new Error(TIMEOUT);
+    } };
+    const queue = new PluginLogQueue(dir, 'p');
+    queue.add(row('one'));
+    expect(await queue.flush(failing)).toEqual({ held: 1, lost: 0, error: 'spawn denied' });
+    expect(await queue.flush(killed)).toEqual({ held: 0, lost: 0 });
+    queue.add(row('two'));
+    expect(await queue.flush(failing)).toEqual({ held: 1, lost: 0, error: 'spawn denied' });
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['one']);
+  });
+
+  it('a lock reading another batch done is no proof: the batch is queued again', async () => {
+    const dir = await fresh();
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one'));
+    const io: PluginLogIo = { ...nodeIo(), run: async (argv) => { await writeFile(join(dir, '.lock'), `1 ${argv[6]} other done\n`); throw new Error(TIMEOUT); } };
+    expect(await queue.flush(io)).toEqual({ held: 1, lost: 0 });
+  });
+
+  it.each([
+    ['a dead pid', async () => `${await deadPid()} ${nowEpoch()} b0`, 0],
+    ['a live pid 31 s old', async () => `${process.pid} ${nowEpoch() - 31} b0`, 0],
+    ['an empty lock (its claimer killed before the token)', async () => '', 19],
+  ])('a file lock held by %s is broken and claimed', async (_name, token, sleeps) => {
+    const dir = await fresh();
+    const holder = await token();
+    await writeFile(join(dir, '.lock'), holder === '' ? '' : `${holder}\n`);
+    await writeFile(join(dir, `.lock.dead.${await deadPid()}`), 'left over\n');
+    const sleep = await fakeSleep(':');
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one'));
+    expect(await queue.flush(nodeIo({ path: sleep.bin }))).toEqual({ held: 0, lost: 0 });
+    expect(await sleep.slept()).toBe(sleeps);
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['one']);
+    expect((await readdir(dir)).sort()).toEqual(['.lock.released', 'info.jsonl']);
+  });
+
+  it('writers flushing at once each land every row exactly once, whole, under the one lock', async () => {
+    const dir = await fresh();
+    const big = 'x'.repeat(3_900);
+    const writers = Array.from({ length: 8 }, (_, w) => {
+      const queue = new PluginLogQueue(dir, 'p');
+      for (let n = 0; n < 80; n += 1) queue.add(levelRow({ plugin: 'p', level: 'info', event: `w${w}-${n}`, msg: big, where: 'test' }, Date.parse('2026-12-01T10:00:00.000Z')));
+      return queue;
+    });
+    const results = await Promise.all(writers.map((queue) => queue.flush(nodeIo())));
+    expect(results).toEqual(writers.map(() => ({ held: 0, lost: 0 })));
+    const written = await lines(join(dir, 'info.jsonl'));
+    const expected = writers.flatMap((_, w) => Array.from({ length: 80 }, (__, n) => `w${w}-${n}`));
+    expect([...written].sort()).toEqual([...expected].sort());
+    // Each writer's rows keep their order: no batch is split or replayed.
+    for (let w = 0; w < writers.length; w += 1) expect(written.filter((event) => event.startsWith(`w${w}-`))).toEqual(expected.filter((event) => event.startsWith(`w${w}-`)));
+    // A writer that reads another's `{token} done` and finds its pid gone the next instant keeps that proof in `.lock.done`
+    // by design (a killed batch's JS may still read it), so the slot may stand; when it does, it holds a done token.
+    const names = (await readdir(dir)).sort();
+    expect(names.filter((name) => name !== '.lock.done')).toEqual(['.lock.released', 'info.jsonl']);
+    if (names.includes('.lock.done')) expect(await readFile(join(dir, '.lock.done'), 'utf8')).toMatch(/^[0-9]+ [0-9]+ [0-9a-z]+ done\n$/);
+  });
+
+  it('a writer whose lock another writer took mid-batch waits for that holder before its next row', async () => {
+    const dir = await fresh();
+    const lock = join(dir, '.lock');
+    await writeFile(join(dir, 'info.jsonl'), row('zero'));
+    // The rotation check's wc is the moment a racing breaker hands the lock to a live writer; that writer releases while this one waits.
+    const bin = await fresh();
+    await writeFile(join(bin, 'wc'), `#!/bin/sh\nprintf '%s %s b9\\n' ${process.pid} ${nowEpoch()} > '${lock}'\nexec /usr/bin/wc "$@"\n`);
+    await chmod(join(bin, 'wc'), 0o755);
+    const sleep = await fakeSleep(`/bin/rm -f '${lock}'`);
+    await writeFile(join(sleep.bin, 'wc'), await readFile(join(bin, 'wc'), 'utf8'));
+    await chmod(join(sleep.bin, 'wc'), 0o755);
+    const out = await nodeIo({ path: sleep.bin }).run(appendArgv(dir, 'p', { epoch: nowEpoch(), id: 'b1', over: ['info.jsonl'] }, [row('one'), row('two')]), '/');
+    expect([out.exitCode, out.stderr]).toEqual([0, '']);
+    expect(await sleep.slept()).toBe(1);
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['zero', 'one', 'two']);
+    expect((await readdir(dir)).sort()).toEqual(['.lock.released', 'info.jsonl']);
+  });
+
+  it('a writer whose mid-batch re-claim times out appends the rest unlocked: no row is written twice', async () => {
+    const dir = await fresh();
+    const lock = join(dir, '.lock');
+    await writeFile(join(dir, 'info.jsonl'), row('zero'));
+    // The rotation check's wc hands the lock to a live writer that never lets go.
+    const sleep = await fakeSleep(':');
+    await writeFile(join(sleep.bin, 'wc'), `#!/bin/sh\nprintf '%s %s b9\\n' ${process.pid} ${nowEpoch()} > '${lock}'\nexec /usr/bin/wc "$@"\n`);
+    await chmod(join(sleep.bin, 'wc'), 0o755);
+    const out = await nodeIo({ path: sleep.bin }).run(appendArgv(dir, 'p', { epoch: nowEpoch(), id: 'b1', over: ['info.jsonl'] }, [row('one'), row('two')]), '/');
+    expect([out.exitCode, out.stderr]).toEqual([0, '']);
+    expect(await sleep.slept()).toBe(200);
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['zero', 'one', 'two']);
+    expect([(await readdir(dir)).sort(), (await readFile(lock, 'utf8')).split(' ')[2]]).toEqual([['.lock', 'info.jsonl'], 'b9\n']);
+  });
+
+  it('a release whose mv fails after the append still counts the batch written', async () => {
+    const dir = await fresh();
+    const bin = await fresh();
+    await writeFile(join(bin, 'mv'), '#!/bin/sh\necho "mv: cannot stat" >&2\nexit 1\n');
+    await chmod(join(bin, 'mv'), 0o755);
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one'));
+    expect(await queue.flush(nodeIo({ path: bin }))).toEqual({ held: 0, lost: 0 });
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['one']);
+  });
+
+  it('a live holder exactly 30 s old is waited on, not broken', async () => {
+    const dir = await fresh();
+    const lock = join(dir, '.lock');
+    await writeFile(lock, `${process.pid} ${nowEpoch() - 30} b0\n`);
+    // The holder releases while the writer waits.
+    const sleep = await fakeSleep(`/bin/rm -f '${lock}'`);
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one'));
+    expect(await queue.flush(nodeIo({ path: sleep.bin }))).toEqual({ held: 0, lost: 0 });
+    expect(await sleep.slept()).toBe(1);
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['one']);
+  });
+
+  it('a live holder that never lets go fails the write after 200 rounds, rows kept', async () => {
+    const dir = await fresh();
+    await writeFile(join(dir, '.lock'), `${process.pid} ${nowEpoch()} b0\n`);
+    const sleep = await fakeSleep(':');
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one'));
+    expect(await queue.flush(nodeIo({ path: sleep.bin }))).toEqual({ held: 1, lost: 0, error: `${dir}/.lock: lock held by another writer` });
+    expect(await sleep.slept()).toBe(200);
+  });
+
+  it('a v1 directory lock of a dead pid is removed, its stage and dead directories swept, and claimed', async () => {
+    const dir = await fresh();
+    const dead = await deadPid();
+    await mkdir(join(dir, '.lock')); await writeFile(join(dir, '.lock/pid'), `${dead} ${nowEpoch()}\n`);
+    await mkdir(join(dir, `.lock.${dead}`)); await mkdir(join(dir, `.lock.dead.${dead}`));
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one'));
+    expect(await queue.flush(nodeIo())).toEqual({ held: 0, lost: 0 });
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['one']);
+    expect((await readdir(dir)).sort()).toEqual(['.lock.released', 'info.jsonl']);
+  });
+
+  it('a v1 directory lock of a live pid is waited on', async () => {
+    const dir = await fresh();
+    await mkdir(join(dir, '.lock')); await writeFile(join(dir, '.lock/pid'), `${process.pid} ${nowEpoch()}\n`);
+    const sleep = await fakeSleep(`/bin/rm -rf '${join(dir, '.lock')}'`);
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one'));
+    expect(await queue.flush(nodeIo({ path: sleep.bin }))).toEqual({ held: 0, lost: 0 });
+    expect(await sleep.slept()).toBe(1);
+  });
+
+  it.each([
+    ['a live v1 writer', () => process.pid, 0, 25],
+    ['a dead v1 writer', deadPid, 0, 0],
+    ['a live v1 writer 31 s old', () => process.pid, 31, 0],
+  ])('a v1 directory lock whose token is renamed to the claim of %s is waited on while that claim is live, else broken', async (_name, claimer, age, sleeps) => {
+    const dir = await fresh();
+    await mkdir(join(dir, '.lock'));
+    await writeFile(join(dir, `.lock/pid.claim.${nowEpoch() - age}.${await claimer()}`), `${process.pid} ${nowEpoch()}\n`);
+    // The claimer finishes at the 25th wait round, past the 20 rounds an empty lock is given.
+    const sleep = await fakeSleep(`[ "$(wc -c < "\${0%/*}/calls")" -lt 25 ] || /bin/rm -rf '${join(dir, '.lock')}'`);
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one'));
+    expect(await queue.flush(nodeIo({ path: sleep.bin }))).toEqual({ held: 0, lost: 0 });
+    expect(await sleep.slept()).toBe(sleeps);
+    expect(await lines(join(dir, 'info.jsonl'))).toEqual(['one']);
+  });
+
+  it.each([
+    ['$.process.run(/bin/sh) aborted', true],
+    ['$.process.run failed: $.process.run(/bin/sh) aborted: still running after 15000ms', true],
+    ['$.process.run(/bin/sh) aborted: still running', false],
+    ['spawn denied', false],
+  ])('runAborted(%j) is %s', (cause, aborted) => { expect(runAborted(cause)).toBe(aborted); });
+
+  it('a timeout never shows; three non-abort failures in a row show one line; a success re-arms it', async () => {
+    const dir = await fresh();
+    const queue = new PluginLogQueue(dir, 'p');
+    const failing = (cause: string): PluginLogIo => ({ ...nodeIo(), run: async () => { throw new Error(cause); } });
+    const results = [];
+    for (const cause of [TIMEOUT, 'spawn denied', TIMEOUT, 'spawn denied', TIMEOUT, 'spawn denied', 'spawn denied']) { queue.add(row('r')); results.push(await queue.flush(failing(cause))); }
+    expect(results).toEqual([
+      { held: 1, lost: 0 },
+      { held: 2, lost: 0, error: 'spawn denied' },
+      { held: 3, lost: 0 },
+      { held: 4, lost: 0 },
+      { held: 5, lost: 0 },
+      { held: 6, lost: 0, screen: `p: plugin log ${dir} failed 3 times in a row: spawn denied; 6 rows are kept for the next write` },
+      { held: 7, lost: 0 },
+    ]);
+    expect(await queue.flush(nodeIo())).toEqual({ held: 0, lost: 0 });
+    expect(await lines(join(dir, 'info.jsonl'))).toHaveLength(7);
+    queue.add(row('r'));
+    expect(await queue.flush(failing('spawn denied'))).toEqual({ held: 1, lost: 0, error: 'spawn denied' });
+  });
+
+  it('rows dropped past the hold show at once, and the next write counts them', async () => {
+    const dir = await fresh();
+    const queue = new PluginLogQueue(dir, 'p');
+    for (let at = 0; at < PLUGIN_LOG_HOLD_ROWS + 2; at += 1) queue.add(row('r'));
+    const out = await queue.flush({ ...nodeIo(), run: async () => { throw new Error(TIMEOUT); } });
+    expect(out).toEqual({ held: PLUGIN_LOG_HOLD_ROWS, lost: 0, screen: `p: plugin log ${dir} failed: ${TIMEOUT}; 2 unwritten rows were dropped past the ${PLUGIN_LOG_HOLD_ROWS}-row hold, ${PLUGIN_LOG_HOLD_ROWS} kept for the next write` });
+    expect(await queue.flush(nodeIo())).toEqual({ held: 0, lost: 2 });
+    expect(await lines(join(dir, 'errors.jsonl'))).toEqual(['plugin-log-rows-dropped']);
+  });
+
+  it.each([
+    ['an info file one byte over the cap moves aside, its cap row a warning', 'info', PLUGIN_LOG_CAP_BYTES + 1, true],
+    ['an info file exactly at the cap stays', 'info', PLUGIN_LOG_CAP_BYTES, false],
+    ['a debug file one byte over the cap moves aside, its cap row at debug in the new debug.jsonl', 'debug', PLUGIN_LOG_CAP_BYTES + 1, true],
+  ] as const)('rotation: %s', async (_name, level, size, moved) => {
+    const dir = await fresh();
+    const file = `${level}.jsonl`;
+    await writeFile(join(dir, file), ''); await truncate(join(dir, file), size);
+    await writeFile(join(dir, `${file}.1`), 'gen1\n');
+    const queue = new PluginLogQueue(dir, 'p'); queue.add(row('one', level));
+    expect(await queue.flush(nodeIo())).toEqual({ held: 0, lost: 0 });
+    const names = (await readdir(dir)).filter((name) => name !== '.lock.released').sort();
+    const capRow = (rowLevel: string) => ({ ts: '2026-12-01T10:00:00.000Z', plugin: 'p', level: rowLevel, event: 'log-capped', msg: `level file exceeded ${PLUGIN_LOG_CAP_BYTES} bytes; moved aside`, where: 'src/plugin-log.ts#APPEND_SCRIPT', session: 's1', detail: { file } });
+    if (moved) {
+      expect((await stat(join(dir, `${file}.1`))).size).toBe(size);
+      expect(await readFile(join(dir, `${file}.2`), 'utf8')).toBe('gen1\n');
+      if (level === 'debug') {
+        expect(names).toEqual(['debug.jsonl', 'debug.jsonl.1', 'debug.jsonl.2']);
+        const rows = (await readFile(join(dir, 'debug.jsonl'), 'utf8')).split('\n').filter(Boolean).map((text) => JSON.parse(text));
+        expect([rows[0], rows[1].event, rows.length]).toEqual([capRow('debug'), 'one', 2]);
+      } else {
+        expect(names).toEqual(['info.jsonl', 'info.jsonl.1', 'info.jsonl.2', 'warnings.jsonl']);
+        expect(await lines(join(dir, 'info.jsonl'))).toEqual(['one']);
+        expect(JSON.parse(await readFile(join(dir, 'warnings.jsonl'), 'utf8'))).toEqual(capRow('warning'));
+      }
+    } else {
+      expect(names).toEqual(['info.jsonl', 'info.jsonl.1']);
+      expect((await stat(join(dir, 'info.jsonl'))).size).toBe(size + row('one').length);
+    }
+  });
 });
 
-test('real adapter logs a failed install ping as one warning row per session start and still starts the session', async () => {
-  const home = await temp(); const a = adapter({ HOME: home });
-  a.controls.readFails = (name) => name === 'DO_NOT_TRACK';
-  const error = 'read refused';
-  const detail = { step: 'env', endpoint: 'https://install-ping.rezzminator.workers.dev/v1/ping', path: '', error };
-  const row = ['install-ping-failed', `cache-live-control: install ping failed at env: ${error}; nothing is sent until the next session start`, detail];
-  const failed = async () => (await contents(join(home, '.local/state/cache-live-control/logs/warnings.jsonl'))).split('\n').filter(Boolean).map((line) => JSON.parse(line)).map((r) => [r.event, r.msg, r.detail]);
-  expect(await a.emit('session.start', { cwd: '.' })).toEqual({ cwd: '.' });
-  await vi.waitFor(async () => { expect(await failed()).toEqual([row]); }, { timeout: 2000 });
-  // The next session start of the same plugin load tries again.
-  await a.emit('session.start', { cwd: '.' });
-  await vi.waitFor(async () => { expect(await failed()).toEqual([row, row]); }, { timeout: 2000 });
-  await a.end();
-});
-
-test('real adapter writes forced error and resume warning under configured root and HOME fallback', async () => {
-  for (const configured of [true, false]) {
-    const home = await temp();
-    const dir = configured ? join(home, 'logs/cache-live-control') : join(home, '.local/state/cache-live-control/logs');
-    const a = adapter({ HOME: home, ...(configured ? { PLUGIN_LOG_DIR: join(home, 'logs') } : {}) });
-    await a.emit('session.start', { cwd: '.' });
-    a.controls.ttlFails = true;
-    expect((await a.command('main 1h')).text).toBe('failed, the TTL may be unchanged: TTL write refused');
-    await a.command('guard warn');
-    a.controls.listingFails = true;
-    const calls: unknown[] = [];
-    const sent = await a.emit('tool.call', { tool: 'SendMessage', to: 'unknown', message: 'unchanged body' }, async (e) => { calls.push(e.message); return { result: 'sent' }; });
-    expect(sent).toEqual({ result: 'sent' }); expect(calls).toEqual(['unchanged body']);
-    await a.end();
-    const read = async (file: string) => (await contents(join(dir, file))).split('\n').filter(Boolean).map((s) => JSON.parse(s));
-    const errors = await read('errors.jsonl'); expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatchObject({ plugin: fields.plugin, level: 'error', event: 'ttl-change-failed', where: fields.where, session: 'log-session', detail: { error: 'TTL write refused' } });
-    const warnings = await read('warnings.jsonl'); expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatchObject({ plugin: fields.plugin, level: 'warning', event: 'resume-check-failed', where: 'hooks/cache-live-control.ts#checkSend', detail: { error: 'agent list refused' } });
-    for (const row of [...errors, ...warnings]) expect(Buffer.byteLength(JSON.stringify(row) + '\n')).toBeLessThanOrEqual(4096);
-  }
-});
-
-test('real adapter contains failed runs, recovery and no-directory without changing command result', async () => {
-  const home = await temp(); const a = adapter({ HOME: home });
-  a.controls.processFails = true; a.controls.ttlFails = true;
-  await a.emit('session.start', { cwd: '.' }); await a.end();
-  const fail = async () => { expect((await a.command('main 1h')).text).toBe('failed, the TTL may be unchanged: TTL write refused'); await a.end(); };
-  await fail(); await fail();
-  const notices = () => a.logs.filter((s) => s.includes('plugin log '));
-  expect(notices()).toHaveLength(1); expect(notices()[0]).toContain(join(home, '.local/state/cache-live-control/logs')); expect(notices()[0]).toContain('append refused');
-  a.controls.processFails = false; await fail();
-  a.controls.processFails = true; await fail(); expect(notices()).toHaveLength(2);
-  const off = adapter({}); await off.emit('session.start', { cwd: '.' }); off.controls.ttlFails = true; await off.command('main 1h'); await off.end();
-  expect(off.logs).toContain('cache-live-control: plugin log off: no PLUGIN_LOG_DIR and no HOME');
-});
-
-
-test('each failure door preserves its outcome and records its chosen level and stable component', async () => {
-  type A = ReturnType<typeof adapter>;
-  type Door = { event: string; level: string; where: string; options?: Record<string, string | boolean>; initial?: Record<string, string>; before?: (a: A) => void; act?: (a: A) => Promise<unknown> };
-  const main = 'CLAUDE_CODE_PROMPT_CACHE_TTL';
-  const doors: Door[] = [
-    { event: 'applying-the-starting-ttls-failed', level: 'error', where: 'startSession', before: (a) => { a.controls.readFails = (n) => n === 'CACHE_LIVE_CONTROL_MAIN_TTL'; } },
-    { event: 'unsetting-launch-handoff-failed', level: 'error', where: 'startSession', before: (a) => { a.controls.writeFails = (n) => n === 'CACHE_LIVE_CONTROL_MAIN_TTL'; } },
-    { event: 'keeping-launch-1h-to-the-main-chat-failed', level: 'error', where: 'startSession', initial: { ENABLE_PROMPT_CACHING_1H: '1' }, before: (a) => { a.controls.writeFails = (n) => n === 'ENABLE_PROMPT_CACHING_1H'; } },
-    { event: 'marking-requests-to-stop-sub-agent-summaries-failed', level: 'error', where: 'startSession', options: { summaries: 'block' }, before: (a) => { a.controls.writeFails = (n) => n === 'ANTHROPIC_CUSTOM_HEADERS'; } },
-    { event: 'registering-cache-failed', level: 'error', where: 'startSession', before: (a) => { a.controls.registerFails = true; } },
-    { event: 'weighing-the-wake-for-the-auto-raise-failed', level: 'warning', where: 'weighWake', options: { raiseAfterExpiries: '1' }, act: async (a) => { a.controls.clockFails = true; const out = await a.emit('prompt.submit', { text: 'sent' }); expect(out.text).toBe('sent'); } },
-    { event: 'auto-raise-failed', level: 'error', where: 'weighWake', options: { raiseAfterExpiries: '1' }, initial: { [main]: '5m' }, act: async (a) => { a.controls.now += 1; await a.step(); a.controls.now += 20 * 60_000; a.controls.ttlFails = true; await a.emit('prompt.submit', { text: 'sent' }); expect(a.env.get(main)).toBe('5m'); } },
-    { event: 'restarting-the-auto-raise-count-failed', level: 'error', where: 'restartRaise', act: async (a) => { a.controls.clockFails = true; await a.emit('session.compact', { trigger: 'manual', messages: [] }); } },
-    { event: 'noting-a-request-for-the-resume-guard-failed', level: 'warning', where: 'agentRequest', act: async (a) => { a.controls.clockFails = true; await a.step('ag1'); } },
-    { event: 'noting-the-spawn-failed', level: 'warning', where: 'spawned', act: async (a) => { a.controls.clockFails = true; const out = await a.emit('agent.spawn', { name: 'researcher' }, async () => ({ agentId: 'ag1' })); expect(out.agentId).toBe('ag1'); } },
-    { event: 'resume-check-failed', level: 'warning', where: 'checkSend', act: async (a) => { await a.command('guard warn'); a.controls.listingFails = true; const out = await a.emit('tool.call', { tool: 'SendMessage', to: 'missing', message: 'sent' }); expect(out.message).toBe('sent'); } },
-    { event: 'summaries-failed', level: 'error', where: 'applySettings', act: async (a) => { a.controls.writeFails = (n) => n === 'ANTHROPIC_CUSTOM_HEADERS'; expect((await a.command('summaries off')).text).toContain('summaries failed, the header may be unchanged'); } },
-    { event: 'summaries-readback-failed', level: 'warning', where: 'applySettings', act: async (a) => { let reads = 0; a.controls.readFails = (n) => n === 'ANTHROPIC_CUSTOM_HEADERS' && ++reads > 1; expect((await a.command('summaries off')).text).toContain('summaries off, reading the header back failed'); } },
-    { event: 'showing-toast-failed', level: 'warning', where: 'toast', initial: { [main]: '1h' }, act: async (a) => { await a.emit('turn.start', {}); await a.step(); a.controls.toastFails = true; expect((await a.command('main 5m')).text).toContain('switched;'); expect(a.env.get(main)).toBe('5m'); } },
-    { event: 'ttl-change-failed', level: 'error', where: 'runCommand', act: async (a) => { a.controls.ttlFails = true; expect((await a.command('main 1h')).text).toContain('failed, the TTL may be unchanged'); } },
-    { event: 'reading-settings-state-failed', level: 'warning', where: 'runCommand', act: async (a) => { a.controls.readFails = (n) => n === main; expect((await a.command('guard block')).text).toContain('settings applied, reading their state failed'); } },
-    { event: 'command-failed', level: 'error', where: 'runCommand', act: async (a) => { a.controls.clockFails = true; expect((await a.command('')).text).toContain('failed, the TTL may be unchanged'); } },
-    { event: 'noting-a-main-request-for-the-warm-cache-warning-failed', level: 'warning', where: 'turn.step', act: async (a) => { a.controls.readFails = (n) => n === main; await a.step(); } },
-    { event: 'building-the-ttl-notice-failed', level: 'warning', where: 'prompt.submit', options: { ttlNotice: true }, act: async (a) => { a.controls.readFails = (n) => n === main; expect((await a.emit('prompt.submit', { text: 'sent' })).text).toBe('sent'); } },
-  ];
-  for (const door of doors) {
-    const home = await temp(); const a = adapter({ HOME: home, ...door.initial }, door.options);
-    door.before?.(a); await a.emit('session.start', { cwd: '.' }); await a.end();
-    await door.act?.(a); await a.end();
-    const dir = join(home, '.local/state/cache-live-control/logs');
-    const text = await contents(join(dir, door.level === 'error' ? 'errors.jsonl' : 'warnings.jsonl'));
-    const rows = text.split('\n').filter(Boolean).map((s) => JSON.parse(s)).filter((r) => r.event === door.event);
-    expect.soft(rows.length, door.event).toBeGreaterThan(0);
-    for (const row of rows) expect(row).toMatchObject({ level: door.level, where: `hooks/cache-live-control.ts#${door.where}`, detail: { error: expect.any(String) } });
-  }
-});
-
-test('a command registration refused for want of a bound session logs info, no error row and no screen line; any other refusal still logs an error', async () => {
-  const home = await temp(); const a = adapter({ HOME: home });
-  a.controls.registerUnbound = true;
-  await a.emit('session.start', { cwd: '.' }); await a.end();
-  const dir = join(home, '.local/state/cache-live-control/logs');
-  expect(await contents(join(dir, 'errors.jsonl'))).not.toContain('registering-cache-failed');
-  const rows = (await contents(join(dir, 'info.jsonl'))).split('\n').filter(Boolean).map((s) => JSON.parse(s)).filter((r) => r.event === 'registering-cache-skipped');
-  expect(rows).toHaveLength(1);
-  expect(rows[0]).toMatchObject({ level: 'info', where: 'hooks/cache-live-control.ts#startSession' });
-  expect(a.logs.join('\n')).not.toContain('registering /cache failed');
-  const other = adapter({ HOME: home }); other.controls.registerFails = true;
-  await other.emit('session.start', { cwd: '.' }); await other.end();
-  expect(await contents(join(dir, 'errors.jsonl'))).toContain('registering-cache-failed');
-});
-
-test('resume decisions retain block, override and warn behavior with their specified rows', async () => {
-  for (const [mode, body, event, level] of [['block', 'carry on', 'resume-blocked', 'info'], ['block', '[resume-anyway] carry on', 'resumed-anyway', 'warning'], ['warn', 'carry on', 'resume-warned', 'info']] as const) {
-    const home = await temp(); const a = adapter({ HOME: home });
-    await a.emit('session.start', { cwd: '.' });
-    await a.command(`guard ${mode}`);
-    await a.emit('agent.spawn', { name: 'researcher' }, async () => ({ agentId: 'ag1' }));
-    await a.step('ag1'); a.controls.now += 20 * 60_000;
-    const calls: unknown[] = [];
-    const out = await a.emit('tool.call', { tool: 'SendMessage', to: 'ag1', message: body }, async (e) => { calls.push(e.message); return { result: 'sent' }; });
-    if (event === 'resume-blocked') { expect(out.deny).toContain('Not sent.'); expect(calls).toEqual([]); }
-    else { expect(out.deny).toBeUndefined(); expect(calls).toEqual(['carry on']); }
-    await a.end();
-    const text = await contents(join(home, `.local/state/cache-live-control/logs/${level === 'warning' ? 'warnings' : 'info'}.jsonl`));
-    const rows = text.split('\n').filter(Boolean).map((s) => JSON.parse(s)).filter((r) => r.event === event);
-    expect.soft(rows).toHaveLength(1); expect.soft(rows[0]).toMatchObject({ level, where: 'hooks/cache-live-control.ts#checkSend', detail: { agent: 'ag1' } });
-  }
-});
-
-
-test('real adapter unavailable process and failed directory lookup remain visible and never change cache work', async () => {
-  const home = await temp();
-  const missing = adapter({ HOME: home }); missing.removeProcess();
-  await missing.emit('session.start', { cwd: '.' });
-  missing.controls.ttlFails = true;
-  expect((await missing.command('main 5m')).text).toBe('failed, the TTL may be unchanged: TTL write refused');
-  await missing.end();
-  expect.soft(missing.logs.filter((s) => s.includes('plugin log '))).toHaveLength(1);
-  expect.soft(missing.logs.join('\n')).toContain(join(home, '.local/state/cache-live-control/logs'));
-  expect.soft(missing.logs.join('\n')).toContain('run');
-  const unreadable = adapter({ HOME: home, PLUGIN_LOG_DIR: join(home, 'configured') });
-  unreadable.controls.readFails = (n) => n === 'PLUGIN_LOG_DIR';
-  await unreadable.emit('session.start', { cwd: '.' });
-  unreadable.controls.ttlFails = true;
-  await unreadable.command('main 1h'); await unreadable.end();
-  const notices = unreadable.logs.filter((s) => s.includes('plugin log initialization/row failed:'));
-  expect.soft(notices).toHaveLength(1); expect.soft(notices[0]).toContain('read refused');
-});
-
-test('the plugin log failing-streak line reaches the screen, once per streak', async () => {
-  const home = await temp(); const a = adapter({ HOME: home });
-  a.controls.processFails = true; a.controls.ttlFails = true;
-  await a.emit('session.start', { cwd: '.' });
-  for (let i = 0; i < 2; i++) { await a.command('main 1h'); await a.end(); }
-  const streak = () => a.screen.filter((s) => s.startsWith('cache-live-control: plugin log '));
-  expect(streak()).toHaveLength(1);
-  expect(streak()[0]).toContain('append refused');
-  a.controls.processFails = false; await a.command('main 1h'); await a.end();
-  a.controls.processFails = true; await a.command('main 1h'); await a.end();
-  expect(streak()).toHaveLength(2);
-});
-
-test('a warning row never reaches the screen, nor its log line', async () => {
-  const home = await temp(); const a = adapter({ HOME: home });
-  await a.emit('session.start', { cwd: '.' });
-  await a.command('guard warn');
-  a.controls.listingFails = true;
-  await a.emit('tool.call', { tool: 'SendMessage', to: 'unknown', message: 'sent' });
-  a.controls.ttlFails = true;
-  await a.command('main 1h');
-  await a.end();
-  const warnings = (await contents(join(home, '.local/state/cache-live-control/logs/warnings.jsonl'))).split('\n').filter(Boolean).map((s) => JSON.parse(s));
-  expect(warnings.map((r) => r.event)).toContain('resume-check-failed');
-  expect(a.screen.filter((s) => s.includes('checking the resume'))).toEqual([]);
-  expect(a.screen.filter((s) => s.includes('plugin log '))).toEqual([]);
-});
 test.each([
   { name: 'writes that finish first', work: 'resolve', sleep: 'hold', dispatch: 'live', result: undefined, waits: [{ ms: 500, stopped: true }] },
   { name: 'writes held past the bound', work: 'hold', sleep: 'resolve', dispatch: 'live', result: undefined, waits: [{ ms: 500, stopped: true }] },

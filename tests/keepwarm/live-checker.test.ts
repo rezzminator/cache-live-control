@@ -35,6 +35,12 @@ test.each(['wrong-time', 'missing-poke', 'extra-turn', 'effort-step', 'missing-s
   if (problem === 'missing-debug') delete warm.debug;
   expect(checkPair(input).status).toBe(2);
 });
+// The plugin writes no step row that ended no wait: the request before a wait reads from the anchor every later main row carries.
+test('a wait whose last request has no step row reads it from the anchor of a later row', () => {
+  const input: any = pair();
+  for (const lane of input.lanes) lane.log = lane.log.map((r: any) => r.event === 'step' && r.at === 1000000 ? { event: 'decision', at: 1001000, anchorAt: 1000000, epoch: 1, reason: 'not-yet' } : r);
+  expect(checkPair(input).status).toBe(0);
+});
 test('auto-effort stepping inside a poke turn is the poke\'s own, not wait-time work', () => {
   const input: any = pair();
   input.lanes[0].effort = [{ event: 'turn', ts: 1001010, turnId: 'w' }, { event: 'step', ts: 1242000, turnId: 'p1' }];

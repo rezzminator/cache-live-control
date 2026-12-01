@@ -1,0 +1,91 @@
+/// <reference path="../types/claude-code.d.ts" />
+// A hook settles when its dispatch's signal aborts, whatever it still awaits: Claude Code counts a hook still pending
+// past its linger after the abort as one that ignored its signal, and replaces the hooks worker after five in a row.
+import type { EngineInterface, On } from 'claude-code';
+import { expect, test } from 'vitest';
+import { register } from '../plugins/cache-live-control/hooks/plugin.ts';
+import { streamUntilAborted, untilAborted } from '../plugins/cache-live-control/src/abort.ts';
+
+/** The promise's state once the microtask queue has run dry, bounded: `pending`, `resolved:{value}` or `rejected:{reason}`. */
+async function state(promise: Promise<unknown>): Promise<string> {
+  let seen = 'pending';
+  promise.then((value) => { seen = `resolved:${String(value)}`; }, (reason: unknown) => { seen = `rejected:${String(reason)}`; });
+  for (let i = 0; i < 200 && seen === 'pending'; i++) await Promise.resolve();
+  return seen;
+}
+const never = <T>() => new Promise<T>(() => {});
+
+test.each([
+  { name: 'work done first', work: 'resolve', signal: 'live', before: 'resolved:done', after: 'resolved:done' },
+  { name: 'work failing first', work: 'reject', signal: 'live', before: 'rejected:Error: boom', after: 'rejected:Error: boom' },
+  { name: 'work held, then the abort', work: 'hold', signal: 'live', before: 'pending', after: 'rejected:stalled' },
+  { name: 'work held, the signal already aborted', work: 'hold', signal: 'aborted', before: 'rejected:stalled', after: 'rejected:stalled' },
+  { name: 'work held, no signal', work: 'hold', signal: 'none', before: 'pending', after: 'pending' },
+])('a hook awaiting $name settles as the work or the abort says', async ({ work, signal, before, after }) => {
+  const control = new AbortController(); if (signal === 'aborted') control.abort('stalled');
+  const job = work === 'resolve' ? Promise.resolve('done') : work === 'reject' ? Promise.reject(new Error('boom')) : never<string>();
+  const bounded = untilAborted(job, signal === 'none' ? undefined : control.signal);
+  const first = await state(bounded);
+  control.abort('stalled');
+  expect({ first, then: await state(bounded) }).toEqual({ first: before, then: after });
+});
+
+test('a streamed hook passes every piece and its result, and ends at the abort while a piece is held', async () => {
+  async function* pieces() { const back: unknown = yield 'a'; yield `b after ${String(back)}`; return 'r'; }
+  const open = new AbortController();
+  const passed = streamUntilAborted(pieces(), open.signal);
+  expect([await passed.next(), await passed.next('x'), await passed.next()]).toEqual([{ value: 'a', done: false }, { value: 'b after x', done: false }, { value: 'r', done: true }]);
+  let closed = false;
+  async function* held() { try { yield 'first'; await never(); } finally { closed = true; } }
+  const control = new AbortController();
+  const stream = streamUntilAborted(held(), control.signal);
+  expect(await stream.next()).toEqual({ value: 'first', done: false });
+  const piece = stream.next();
+  expect(await state(piece)).toBe('pending');
+  control.abort('stalled');
+  expect(await state(piece)).toBe('rejected:stalled');
+  expect(closed).toBe(false);
+  // The held pull settling after the abort leaves the stream open: the dispatch reads the rest from beneath it.
+  let release!: () => void; let ended = false; let after = 'not reached';
+  async function* late() { try { await new Promise<void>((resolve) => { release = resolve; }); yield 'late'; after = 'resumed'; } finally { ended = true; } }
+  const lateControl = new AbortController();
+  const lateStream = streamUntilAborted(late(), lateControl.signal);
+  const latePiece = lateStream.next();
+  lateControl.abort('stalled');
+  expect(await state(latePiece)).toBe('rejected:stalled');
+  release();
+  for (let i = 0; i < 50; i++) await Promise.resolve();
+  expect({ ended, after }).toEqual({ ended: false, after: 'not reached' });
+  // A reader stopping early still ends the stream.
+  let stopped = false;
+  async function* reader() { try { yield 'one'; yield 'two'; } finally { stopped = true; } }
+  const read = streamUntilAborted(reader(), new AbortController().signal);
+  expect(await read.next()).toEqual({ value: 'one', done: false });
+  await read.return(undefined as never);
+  expect(stopped).toBe(true);
+});
+
+// Every `$` call and every `next` never answers, as in a host stall: each hook the plugin registers is still pending,
+// and settles once its signal aborts.
+test('every hook the plugin registers settles when its signal aborts, its awaits still held', async () => {
+  const stalled: unknown = new Proxy(function () { /* a door */ }, {
+    get: (_target, key) => (typeof key === 'symbol' || key === 'then' ? undefined : stalled),
+    apply: () => never(),
+  });
+  const hooks: { event: string; fn: Function }[] = [];
+  const on = ((event: string, ...args: unknown[]) => { hooks.push({ event, fn: args.at(-1) as Function }); return { catch: () => {} }; }) as unknown as On;
+  register(on, {});
+  expect(hooks.length).toBeGreaterThan(0);
+  const results: Record<string, { first: string; then: string }> = {};
+  for (const [at, { event, fn }] of hooks.entries()) {
+    const control = new AbortController();
+    const streaming = event === 'turn.step';
+    const next = Object.assign(streaming ? async function* () { await never(); } : () => never(), { signal: control.signal });
+    const out = fn(stalled as EngineInterface, { agentId: 'sub', args: '', tool: 'SendMessage', to: 'sub', message: 'm', reason: 'clear' }, next);
+    const run: Promise<unknown> = streaming ? (out as AsyncGenerator).next() : out as Promise<unknown>;
+    const first = await state(run);
+    control.abort('stalled');
+    results[`${at} ${event}`] = { first, then: await state(run) };
+  }
+  expect(results).toEqual(Object.fromEntries(Object.keys(results).map((key) => [key, { first: 'pending', then: 'rejected:stalled' }])));
+});

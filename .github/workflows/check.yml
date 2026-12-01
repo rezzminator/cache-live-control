@@ -1,0 +1,39 @@
+name: check
+
+# ci.yml's `check` job on demand, on any branch, between releases: `make check`
+# on Linux and macOS in parallel, started by hand with
+# `gh workflow run check.yml --ref {branch}`. It gates nothing; ci.yml on the
+# pull request into main stays the one release check. Keep its `check` job
+# equal to ci.yml's, except the leak terms, which every run here gets.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The pinned tools, one place both check legs and the release job read: the
+  # Claude Code `claude plugin validate` runs on, and the Node major.
+  CLAUDE_CODE_VERSION: "2.1.316"
+  NODE_VERSION: "22"
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      - run: make check

@@ -128,7 +128,8 @@ test('late unknown-usage completion log cannot cancel a newer grant', async () =
   expect(h.pending).toHaveLength(1);
 });
 test('slow log writes never hold an overlapping main and sub-agent step, and their rows land in order', async () => {
-  const h = new Harness(sub, { PLUGIN_LOG_DIR: 'logs' }); await h.start(); await h.agentWait();
+  // Both threads wait, so each step ends a wait and writes its row.
+  const h = new Harness(sub, { PLUGIN_LOG_DIR: 'logs' }); await h.start(); await h.agentWait(); await h.stop();
   const written = h.writes.length, began = h.now, settled: Record<string, number> = {};
   h.writeImpl = () => h.engine.clock.sleep(6000);
   const steps = [h.step(undefined, 'sub', 'again').then(() => { settled.sub = h.now - began; }), h.step(undefined, undefined, 'main').then(() => { settled.main = h.now - began; })];

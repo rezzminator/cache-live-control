@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync, statSync } from 'node:fs';
 import type { EngineInterface, On, PluginOptions } from 'claude-code';
 import { keepwarmState, keepwarmSessionStart, keepwarmPromptSubmit, keepwarmTurnStart, keepwarmTurnStep, keepwarmTurnComplete, keepwarmSessionCompact, keepwarmSessionEnd, registerKeepwarm } from '../../plugins/cache-live-control/hooks/keepwarm.ts';
 function register(on: On, options: PluginOptions) {
@@ -34,6 +35,8 @@ export class Harness {
     this.engine = {
       plugin: { root: '/test-plugin' }, process: { run: async (argv: string[]) => argv[0] === '/bin/sh' && argv[3] === 'plugin-log' ? this.pluginLog(argv) : { exitCode: 0, stdout: '', stderr: '' } },
       env: { get: async (name: string) => this.env[name] },
+      // The plugin log reads its lock and stats its level files here, synchronously like the append itself: a path the test never wrote is missing.
+      fs: { read: async (path: string) => readFileSync(path, 'utf8'), stat: async (path: string) => ({ size: statSync(path).size }) },
       clock: { now: async () => this.now, after: (ms: number, fn: () => unknown) => timer(ms, fn, 0), every: (ms: number, fn: () => unknown) => timer(ms, fn, ms),
         sleep: (ms: number, options?: { signal?: AbortSignal }) => new Promise<void>((resolve, reject) => {
           const signal = options?.signal; if (signal?.aborted) { reject(signal.reason); return; }
@@ -59,7 +62,7 @@ export class Harness {
   async pluginLog(argv: string[]) {
     if (this.writeError) throw this.writeError;
     if (this.writeImpl) await this.writeImpl();
-    for (let i = 6; i < argv.length; i += 2) { this.paths.push(`${argv[4]}/${argv[i]}`); this.writes.push(argv[i + 1]!); }
+    for (let i = 9; i < argv.length; i += 2) { this.paths.push(`${argv[4]}/${argv[i]}`); this.writes.push(argv[i + 1]!); }
     if (!this.realRun) return { exitCode: 0, stdout: '', stderr: '' };
     const done = spawnSync(argv[0]!, argv.slice(1), { encoding: 'utf8' });
     return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr };
@@ -70,6 +73,8 @@ export class Harness {
       if (!Object.entries(matcher).every(([key, value]) => input[key] === value)) continue;
       forwarded = await fn(this.engine, input, async (e: unknown) => { forwarded = e; return result; });
     }
+    // The rows the hook queued are written off its path, as Claude Code runs them: let those writes land.
+    await this.settle();
     return { result: forwarded, input };
   }
   async step(usage: any = { input_tokens: 2, output_tokens: 807, cache_read_input_tokens: 48952, cache_creation_input_tokens: 793, model: 'claude-haiku-5-5' }, agentId?: string, turnId = 't') {
