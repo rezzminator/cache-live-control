@@ -123,7 +123,10 @@ def reply_text(record):
     return '\n'.join(b.get('text', '') for b in content if isinstance(b, dict) and b.get('type') == 'text')
 
 POKE = 'Keep-warm poke '
-POKE_FOOTER = 'If any of these is stale or was started by accident, stop it now. Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.'
+POKE_STALE = 'If any of these is stale or was started by accident, stop it now.'
+# The main chat's poke carries this line between the two when forward-compaction is installed and the cache is not 1h already.
+POKE_COMPACT = 'If you will still be waiting at the next poke, call forward_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.'
+POKE_FOOTER = 'Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.'
 # A poke opens with its header on a line of its own; a prompt that only names the header (the lane's launch) is never a poke.
 POKE_HEAD = re.compile(r'^Keep-warm poke \d+/\d+: ', re.M)
 BULLET = re.compile(r'^- (agent|command|Monitor|workflow) `([^`]+)`: (.+), pending (\d+m|\d+h\d\dm)$')
@@ -152,12 +155,14 @@ def poke_turns(records):
     return turns
 
 def poke_items(text, n, total):
-    """The ids one poke names, after its exact header, one well-formed bullet per pending item and its exact footer."""
+    """The ids one poke names, after its exact header, one well-formed bullet per pending item and its exact closing lines,
+    with or without the compaction line."""
     lines = text.split('\n')
     header = f'{POKE}{n}/{total}: your prompt cache was about to expire, so this message keeps it warm while you wait on:'
-    if len(lines) < 3 or lines[0] != header or lines[-1] != POKE_FOOTER:
+    tail = 3 if lines[-2:-1] == [POKE_COMPACT] else 2
+    if len(lines) < tail + 2 or lines[0] != header or lines[-tail] != POKE_STALE or lines[-1] != POKE_FOOTER:
         raise ValueError('FAIL poke text: ' + json.dumps(text[:400]))
-    found = [BULLET.match(line) for line in lines[1:-1]]
+    found = [BULLET.match(line) for line in lines[1:-tail]]
     if not all(found):
         raise ValueError('FAIL poke bullet: ' + json.dumps(text[:400]))
     return [m.group(2) for m in found]

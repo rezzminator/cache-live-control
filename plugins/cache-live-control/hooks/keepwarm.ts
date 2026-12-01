@@ -11,7 +11,7 @@ import { metaRow, type LogRow } from '../src/keepwarm/log';
 import { PluginLogQueue, endFlush, levelRow, pluginLogDir, type PluginLogLevel } from '../src/plugin-log';
 import { compactFacts, compactOutcome, compactReset } from '../src/keepwarm/compact';
 import { pokeKey, pokesFor, pokeSent, type PokeCount } from '../src/keepwarm/pokes';
-import { pokeMessage, formatState, sessionState, stateDirectory, formatOutcome, type StatusView, type PokeLimit } from '../src/keepwarm/status';
+import { pokeMessage, pokeCompact, formatState, sessionState, stateDirectory, formatOutcome, type StatusView, type PokeLimit } from '../src/keepwarm/status';
 type Episode = { pending: boolean; items: WaitItem[]; known: boolean; started: number; originalExpiry: number; context: number; model: string; spent: number; warms: number; epoch: number; lastPoke: number | null; failed?: string; compacted?: boolean };
 /** The main chat's poke in flight: its text, the episode it serves and, once its turn started, that turn's id; `entered` once the submit
  * resolved, which Claude Code does when the poke's turn has started, so an unbound poke binds to the next main step. */
@@ -115,6 +115,11 @@ async function arm($: EngineInterface, s: State, epoch: number) {
     paint($, s);
   } catch (error) { s.reason = decision(s, epoch, 'timer-failed').reason; s.detail = String(error); stopTimers(s); paint($, s); log($, s, 'stop'); }
 }
+/** The tool names the model can call now; a failed list is one warning row and `null`, never a held poke. */
+async function pokeTools($: EngineInterface, s: State): Promise<string[] | null> {
+  try { return (await $.tool.list()).map(t => t.name); }
+  catch (error) { plog($, s, 'warning', 'tool-list-failed', 'tool list failed; the poke goes without its compaction line', 'hooks/keepwarm.ts#fire', { error: String(error) }); return null; }
+}
 /** A poke that never entered: no poke was sent, so its count is given back, and the episode stops on the failure without retrying. */
 function failPoke($: EngineInterface, s: State, e: Episode, text: string, before: PokeCount | null, detail: string) {
   if (s.poke?.text === text && !s.poke.turnId) { s.poke = undefined; s.inFlight = false; e.pending = false; }
@@ -133,8 +138,9 @@ async function fire($: EngineInterface, s: State, epoch: number) {
     const now = await $.clock.now(); if (s.epoch !== epoch) return; s.now = now;
     const d = decision(s, epoch); s.reason = d.reason; queueLog($, s, 'decision');
     if (d.action !== 'warm') { refuse($, s, d); return; }
+    const tools = await pokeTools($, s); if (s.epoch !== epoch) return;
     const before = s.pokes; s.pokes = pokeSent(s.pokes, pokeKey(e.items.map(i => i.id)));
-    const text = pokeMessage({ n: s.pokes.count, max: s.options.maxPokes, now: s.now, items: e.items.map(i => ({ ...i, firstSeenAt: s.seen.get(i.id) ?? s.now })) });
+    const text = pokeMessage({ n: s.pokes.count, max: s.options.maxPokes, now: s.now, compact: pokeCompact({ tools, ttl: s.ttl }), items: e.items.map(i => ({ ...i, firstSeenAt: s.seen.get(i.id) ?? s.now })) });
     s.poke = { text, episode: e, sessionId: s.id }; s.inFlight = true; e.pending = true; queueLog($, s, 'admit'); s.reason = 'in-flight'; paint($, s);
     // A real prompt in the main chat, framed as this plugin's message; its turn settles at `turn.complete`, which re-arms.
     let result: Awaited<ReturnType<EngineInterface['prompt']['submit']>>;
@@ -211,7 +217,7 @@ async function fireSub($: EngineInterface, s: State, a: SubState, epoch: number)
     const d = subDecision(s, a, epoch, status);
     if (d.action !== 'warm') { logSub($, s, a, 'stop', d.reason); endSub(s, a); return; }
     a.pokes = pokeSent(a.pokes, subKey(a));
-    const text = pokeMessage({ n: a.pokes.count, max: s.options.maxPokes, now: s.now, items: [...a.owned.values()].map(i => ({ ...i, firstSeenAt: a.seen.get(i.id) ?? s.now })) });
+    const text = pokeMessage({ n: a.pokes.count, max: s.options.maxPokes, now: s.now, compact: false, items: [...a.owned.values()].map(i => ({ ...i, firstSeenAt: a.seen.get(i.id) ?? s.now })) });
     a.pending = { text }; s.charges.set(a.id, { a, epoch, at: s.now, text, wake: subWake(s, a), episode: a.episode!, sessionId: s.id });
     a.guard = $.clock.every(60000, () => { if (a.epoch === epoch && a.pending) { plog($, s, 'warning', 'sub-agent-poke-unsettled', 'sub-agent poke did not settle; episode stopped', 'hooks/keepwarm.ts#fireSub', { agentId: a.id }); endSub(s, a); } });
     try { logSub($, s, a, 'admit', d.reason); } catch (error) { $.ui.toast(`keep-warm · sub-agent log failed (${String(error)})`); }
