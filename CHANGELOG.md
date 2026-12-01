@@ -2,6 +2,23 @@
 
 Every release of cache-live-control. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `cache-live-control--v<version>`, with a GitHub release carrying the section below.
 
+## [0.11.0] — 2026-12-01
+
+### Added
+
+- The plugin ships its own doctor, `libexec/doctor [--since {time}]` (default: the last 24 hours), read-only: one `ok`, `WARN` or `FAIL` line per check, over the error and warning rows logged in that window, the log folder's locks and its file sizes, each problem line naming its fix. A plugin manager's doctor can run it and relay its lines.
+
+### Changed
+
+- The log writes about 1 MB a day instead of about 15 MB: the load row, and a step or skipped compaction that records no action, go to the new `debug.jsonl`, a bounded ring; a typed prompt with nothing standing writes no cancel row.
+- A failing plugin log reaches the screen at the streak's third failed write in a row or its first dropped row, not at its first failure.
+- Session start deletes keep-warm session state files, and temporary files a write left, untouched for 14 days, the running session's spared; other files in the directory stay, and a failed sweep logs a `retention-failed` warning.
+
+### Fixed
+
+- A hook that times out no longer loses or tears log rows: the plugin log uses one shared writer, flushed at the end of each hook, which releases its lock by moving it aside, finishes a batch when a mid-batch re-claim times out, and puts back a live lock moved aside by mistake.
+- Every hook settles when its request is aborted, and an abort no longer closes the stream Claude Code is still reading.
+
 ## [0.10.0] — 2026-12-01
 
 ### Added
