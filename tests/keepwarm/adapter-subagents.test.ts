@@ -136,3 +136,7 @@ test('slow log writes never hold an overlapping main and sub-agent step, and the
   await h.advance(12000); await Promise.all(steps);
   expect(h.rows().slice(written).map((r: any) => [r.event, r.agentId ?? 'main'])).toEqual([['step', 'sub'], ['step', 'main']]);
 });
+test('a sub-agent poke never asks for the compaction, even with forward-compaction listed', async () => {
+  const h = new Harness(sub); h.tools = ['mcp__forward-compaction__forward_compaction']; await h.start(); await h.agentWait(); await h.advance(240000);
+  expect(h.sends).toHaveLength(1); expect(h.sends[0]!.text.split('\n').slice(-2)).toEqual(poke('1/4', '- x').split('\n').slice(-2));
+});

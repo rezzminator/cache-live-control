@@ -2,6 +2,12 @@
 
 Every release of cache-live-control. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `cache-live-control--v<version>`, with a GitHub release carrying the section below.
 
+## [0.10.0] — 2026-12-01
+
+### Added
+
+- When the forward-compaction plugin is installed (its `mcp__forward-compaction__forward_compaction` tool is in the chat's tool list) and the main chat's cache is neither 1h already nor pinned to 5m by `FORCE_PROMPT_CACHING_5M`, the main chat's poke asks the model, if it will still be waiting at the next poke, to compact with `cache_1h: true` first: the compaction rewrites the cache anyway, and the new cache lasts an hour. The poke's last line is now two lines, the stale line and the reply line, with the new line between them. Sub-agent pokes are unchanged. The live lanes run each chat with forward-compaction turned off.
+
 ## [0.9.0] — 2026-12-01
 
 ### Added
