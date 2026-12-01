@@ -13,7 +13,8 @@ import { markFailed, markFired, newRaise, onBoundary, onCommand, onSessionEnd, o
 import { formatState, formatStatus, type EnvSnapshot, type Ours, type Via } from '../src/status';
 import { isMarked, summariesStatus, withMark } from '../src/summaries';
 import { type Change, type Party, type Ttl } from '../src/ttl';
-import { endFlush, levelRow, onScreen, pluginLogDir, PluginLogQueue, type FlushResult, type PluginLogLevel } from '../src/plugin-log';
+import { untilAborted } from '../src/abort';
+import { endFlush, levelRow, onScreen, pluginLogDir, PluginLogQueue, type FlushResult, type PluginLogIo, type PluginLogLevel } from '../src/plugin-log';
 import { recordedTtl, warmChanges, warmNote, type Records } from '../src/warmth';
 
 // Thin adapter: every decision lives in src/. Claude Code reads the TTL
@@ -95,14 +96,22 @@ function pluginLogScreen($: EngineInterface, line: string): void {
   catch { /* The screen itself is unavailable; do not fail hook work. */ }
 }
 
-// Past the library's 10 s lock wait, so a held lock is waited on, not killed.
-async function runPluginLog($: EngineInterface, argv: string[]) {
-  return $.process.run(argv, { timeoutMs: 15_000 });
+/** The plugin log's host doors, both halves' one binding: each run waits past the library's 10 s lock wait, so a held lock is waited
+ * on, not killed, and runs in `cwd` when the library names one. */
+export function pluginLogIo($: EngineInterface): PluginLogIo {
+  return {
+    run: async (argv, cwd) => {
+      try { return await $.process.run(argv, cwd === undefined ? { timeoutMs: 15_000 } : { cwd, timeoutMs: 15_000 }); }
+      catch (error) { throw new Error(`$.process.run failed: ${message(error)}`); }
+    },
+    read: (path) => $.fs.read(path),
+    stat: (path) => $.fs.stat(path),
+  };
 }
 
 /** Writes the queue through `$`; the library's streak line, said once per failing streak, goes on screen. */
 async function flushQueue($: EngineInterface, queue: PluginLogQueue): Promise<FlushResult> {
-  const result = await queue.flush((argv) => runPluginLog($, argv));
+  const result = await queue.flush(pluginLogIo($));
   if (result.screen !== undefined) pluginLogScreen($, result.screen);
   return result;
 }
@@ -429,7 +438,7 @@ async function checkSend(st: State, $: EngineInterface, to: string, text: string
     const size = `(~${tokenText(record.context)} tokens)`;
     if (override !== undefined) {
       note(st, now, `resumed ${label} anyway`);
-      plog(st, $, 'warning', 'resumed-anyway', `resumed ${label} anyway`, 'checkSend', { agent: id });
+      plog(st, $, 'info', 'resumed-anyway', `resumed ${label} anyway`, 'checkSend', { agent: id });
       return { body };
     }
     if (verdict.kind === 'block') {
@@ -728,7 +737,7 @@ export async function cacheSessionEnd($: EngineInterface, e: HookArgs<'session.e
 export function registerCache(on: On, st: State) {
 
   // A new sub-agent's name and parent label it for the resume guard.
-  on('agent.spawn', async ($, e, next) => {
+  on('agent.spawn', ($, e, next) => untilAborted((async () => {
     await ready(st, $);
     const result = await next(e);
     if (result.agentId !== undefined) {
@@ -738,10 +747,10 @@ export function registerCache(on: On, st: State) {
       });
     }
     return result;
-  });
+  })(), next.signal));
 
   // The resume guard: a SendMessage to a cold, large sub-agent.
-  on('tool.call', { tool: 'SendMessage' }, async ($, e, next) => {
+  on('tool.call', { tool: 'SendMessage' }, ($, e, next) => untilAborted((async () => {
     await ready(st, $);
     const call = e as unknown as { to?: unknown; message?: unknown };
     if (typeof call.to !== 'string' || typeof call.message !== 'string') return next(e);
@@ -751,11 +760,11 @@ export function registerCache(on: On, st: State) {
     if (checked.warn === undefined || result.deny !== undefined) return result;
     toast(st, $, checked.warn, 'resume-guard');
     return { ...result, context: [...(result.context ?? []), checked.warn] };
-  });
+  })(), next.signal));
 
-  on('command.run', { command: COMMAND }, async ($, e) => {
+  on('command.run', { command: COMMAND }, ($, e, next) => untilAborted((async () => {
     await ready(st, $);
     return runCommand(st, $, e.args);
-  });
+  })(), next.signal));
 
 }

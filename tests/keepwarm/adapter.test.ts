@@ -134,7 +134,8 @@ test('optional queued disk logging cannot delay primary input', async () => {
   let release!: () => void; h.writeImpl = () => new Promise<void>(resolve => { release = resolve; });
   const firing = h.advance(240000); await h.settle();
   let forwarded = false; const input = h.emit('prompt.submit', {}).then(() => { forwarded = true; });
-  await h.settle(); const before = forwarded; h.writeImpl = null; release(); await firing; await input;
+  for (let i = 0; i < 200 && !forwarded; i++) await Promise.resolve();
+  const before = forwarded; h.writeImpl = null; release(); await firing; await input;
   expect(before).toBe(true); expect(h.pending).toHaveLength(0);
 });
 test('clear resets session override and numeric ledger without another start', async () => {

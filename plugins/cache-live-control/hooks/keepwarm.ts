@@ -7,7 +7,10 @@ import { budgetLedger, closeLedger, emptySessionLedger, recordWarm, recordOutcom
 import { decideWarm, type Decision, type ReasonCode } from '../src/keepwarm/decision';
 import { parseControl, effectiveEnabled } from '../src/keepwarm/control';
 import { pickRestore, snapshotSession, sessionKey, sessionPrefix, staleKeys, type Anchor } from '../src/keepwarm/resume';
-import { metaRow, type LogRow } from '../src/keepwarm/log';
+import { metaRow, rowLevel, type LogRow } from '../src/keepwarm/log';
+import { STATE_RETENTION_DAYS, stateRetentionArgv } from '../src/keepwarm/retention';
+import { untilAborted } from '../src/abort';
+import { pluginLogIo } from './cache-live-control';
 import { PluginLogQueue, endFlush, levelRow, pluginLogDir, type PluginLogLevel } from '../src/plugin-log';
 import { compactFacts, compactOutcome, compactReset } from '../src/keepwarm/compact';
 import { pokeKey, pokesFor, pokeSent, type PokeCount } from '../src/keepwarm/pokes';
@@ -17,7 +20,7 @@ type Episode = { pending: boolean; items: WaitItem[]; known: boolean; started: n
  * resolved, which Claude Code does when the poke's turn has started, so an unbound poke binds to the next main step. */
 type Poke = { text: string; episode: Episode; sessionId: string; turnId?: string; entered?: boolean };
 type WarmCharge = { a: SubState; epoch: number; at: number; text: string; wake: number; turnId?: string; episode: NonNullable<SubState['episode']>; sessionId: string; owner?: State };
-type State = { stateDir: string; stateWarning?: string; stateWrites: Promise<void>; stateLast: string; charges: Map<string, WarmCharge>; subagents: Map<string, SubState>; options: KeepwarmOptions; config: Record<string, unknown>; ttlEnv: TtlEnv; ttl: TtlResolution; observed: Ttl | null; anchor: Anchor | null; override: boolean | null; busy: boolean; epoch: number; inFlight: boolean; poke?: Poke; pokes: PokeCount | null; timer?: Timer; episode: Episode | null; closing: Episode | null; seen: Map<string, number>; monitors: Set<string>; reason: ReasonCode; now: number; nextAt: number; id: string; session: SessionLedger; lastOutcome: ClosedLedger | null; plog: PluginLogQueue; stores: Promise<void>; instance: string; logError?: string; logOff?: boolean; inactive?: boolean; ended?: EndedItem; detail?: string };
+type State = { stateDir: string; stateWarning?: string; stateWrites: Promise<void>; stateLast: string; charges: Map<string, WarmCharge>; subagents: Map<string, SubState>; options: KeepwarmOptions; config: Record<string, unknown>; ttlEnv: TtlEnv; ttl: TtlResolution; observed: Ttl | null; anchor: Anchor | null; override: boolean | null; busy: boolean; epoch: number; inFlight: boolean; poke?: Poke; pokes: PokeCount | null; timer?: Timer; episode: Episode | null; closing: Episode | null; seen: Map<string, number>; monitors: Set<string>; reason: ReasonCode; now: number; nextAt: number; id: string; session: SessionLedger; lastOutcome: ClosedLedger | null; plog: PluginLogQueue; stores: Promise<void>; instance: string; logError?: string; logOff?: boolean; skippedWritten?: boolean; inactive?: boolean; ended?: EndedItem; detail?: string };
 async function readOptionEnv($: EngineInterface) {
   return { CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENTS: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENTS'), CACHE_LIVE_CONTROL_KEEPWARM: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM'), CACHE_LIVE_CONTROL_KEEPWARM_MIN_CONTEXT: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM_MIN_CONTEXT'), CACHE_LIVE_CONTROL_KEEPWARM_MAX_POKES: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM_MAX_POKES'), CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENT_MIN_CONTEXT: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENT_MIN_CONTEXT') };
 }
@@ -52,11 +55,14 @@ function publishState($: EngineInterface, s: State, remove = false) {
 }
 function stopTimers(s: State) { s.timer?.cancel(); s.timer = undefined; }
 /** Ends the episode. Its poke counter goes with it; a poke whose turn never started is no longer this plugin's to charge. */
-function cancel($: EngineInterface, s: State, reason: ReasonCode, closing = false) {
+/** Ends any wait; returns whether a wait on items or a poke stood. */
+function cancel($: EngineInterface, s: State, reason: ReasonCode, closing = false): boolean {
+  const stood = !!s.episode?.items.length || !!s.poke;
   ++s.epoch; stopTimers(s); s.nextAt = 0;
   if (closing && s.episode?.warms) s.closing ??= s.episode;
   if (s.poke && !s.poke.turnId) { s.poke.episode.pending = false; s.poke = undefined; s.inFlight = false; }
   s.episode = null; s.pokes = null; s.reason = reason; $.ui.status(undefined); publishState($, s);
+  return stood;
 }
 /** Queues the session snapshot behind every earlier store write; no hook waits on it. */
 function persist($: EngineInterface, s: State) {
@@ -65,10 +71,11 @@ function persist($: EngineInterface, s: State) {
   s.stores = s.stores.then(() => $.store.set(key, data)).catch(error => plog($, s, 'error', 'store-write-failed', `store write failed (${String(error)})`, 'hooks/keepwarm.ts#persist'));
 }
 /** A decision row: an error row for a failed poke, timer or inventory, else info; it never reaches the screen; the session state shows a stop. */
-function log($: EngineInterface, s: State, event: string, reason = s.reason, usage?: Usage, episode = s.episode, row?: LogRow, extra?: Partial<LogRow>) {
+function log($: EngineInterface, s: State, event: string, reason = s.reason, usage?: Usage, episode = s.episode, row?: LogRow, extra?: Partial<LogRow>, standing = true) {
   const r = metaRow({ ...(row ?? { at: s.now, ...(s.anchor ? { anchorAt: s.anchor.at } : {}), event, epoch: episode?.epoch ?? s.epoch, items: episode?.items ?? [], ttl: s.ttl.ttl, ttlSource: s.ttl.source, context: episode?.context ?? s.anchor?.context ?? null, spent: episode?.spent ?? 0, reason, ...(usage ? { usage } : {}), ...(episode ? { ledger: budgetLedger({ context: episode.context, ttl: s.ttl.ttl, spent: episode.spent, warms: episode.warms }), warms: episode.warms, pokes: { count: pokesFor(s.pokes, pokeKey(episode.items.map(i => i.id))).count, max: s.options.maxPokes } } : {}), session: s.session }), ...extra });
-  const failed = r.event === 'agent-list-failed' || r.reason === 'poke-failed' || r.reason === 'timer-failed' || r.reason === 'inventory-unknown';
-  plog($, s, failed ? 'error' : 'info', r.event, r.reason ? `${r.event}: ${r.reason}` : r.event, 'hooks/keepwarm.ts#log', { ...r }, false);
+  const level = rowLevel(r, { standing, skippedWritten: !!s.skippedWritten }); if (level === null) return;
+  if (r.event === 'compact' && r.outcome === 'skipped') s.skippedWritten = true;
+  plog($, s, level, r.event, r.reason ? `${r.event}: ${r.reason}` : r.event, 'hooks/keepwarm.ts#log', { ...r }, false);
 }
 /** The one plugin-log write, queued: its write runs off the hook's path, after every earlier one; an error is also shown on screen, a
  * warning or info row never is. */
@@ -80,8 +87,7 @@ function plog($: EngineInterface, s: State, level: PluginLogLevel, event: string
 /** Writes the queued rows; only session end awaits it, bounded. */
 async function flushLog($: EngineInterface, s: State) {
   try {
-    // Past the library's 10 s lock wait, so a held lock is waited on, not killed.
-    const flushed = await s.plog.flush(argv => $.process.run(argv, { timeoutMs: 15_000 }));
+    const flushed = await s.plog.flush(pluginLogIo($));
     // The library's one line per failing streak; nothing held after a write is the streak's end (an off log has none).
     if (flushed.screen !== undefined) { s.logError = flushed.screen; $.ui.toast(flushed.screen); if (!s.inactive) paint($, s); }
     else if (s.logError && !s.logOff && flushed.held === 0) { s.logError = undefined; if (!s.inactive) paint($, s); }
@@ -98,7 +104,13 @@ async function restore($: EngineInterface, s: State, prune: boolean) {
     else if (restored.kind === 'rejected') plog($, s, 'error', 'resume-refused', `resume refused (${restored.reason})`, 'hooks/keepwarm.ts#restore');
   } catch (error) { plog($, s, 'error', 'restore-failed', `restore failed (${String(error)})`, 'hooks/keepwarm.ts#restore'); }
 }
-function queueLog($: EngineInterface, s: State, event: string) { try { log($, s, event); } catch (error) { $.ui.toast(`keep-warm · logging failed (${String(error)})`); } }
+/** Deletes the session state files untouched past the retention, this session's spared; unawaited, so session start never waits on it. */
+function retainStates($: EngineInterface, s: State) {
+  const argv = stateRetentionArgv(s.stateDir, s.id); if (!argv) return;
+  void $.process.run(argv, { cwd: '/', timeoutMs: 10_000 }).then((out) => { if (out.exitCode !== 0) throw new Error(`exited ${out.exitCode}: ${out.stderr.trim()}`); })
+    .catch((error: unknown) => plog($, s, 'warning', 'retention-failed', `deleting session state files older than ${STATE_RETENTION_DAYS} days failed: ${error instanceof Error ? error.message : String(error)}; they stay until the next session start`, 'hooks/keepwarm.ts#retainStates'));
+}
+function queueLog($: EngineInterface, s: State, event: string, standing = true) { try { log($, s, event, s.reason, undefined, s.episode, undefined, undefined, standing); } catch (error) { $.ui.toast(`keep-warm · logging failed (${String(error)})`); } }
 function decision(s: State, epoch: number, fault?: 'poke-failed' | 'timer-failed'): Decision {
   const e = s.episode, ledger = e ? budgetLedger({ context: e.context, ttl: s.ttl.ttl, spent: e.spent, warms: e.warms }) : null;
   return decideWarm({ fault: fault ?? (e?.failed ? 'poke-failed' : undefined), enabled: enabled(s), busy: s.busy, currentEpoch: s.epoch === epoch, inFlight: s.inFlight, known: e?.known ?? false, context: s.anchor?.context ?? null, minContext: s.options.minContext, lastSendAt: s.anchor?.at ?? null, now: s.now, ttl: s.ttl.ttl, warm1h: WARM_1H, items: (e?.items ?? []).map(i => ({ id: i.id, expectedBackAt: null, wake: ['agent', 'command', 'monitor', 'workflow'].includes(i.kind) ? 'yes' : 'unknown' })), ...(s.ended ? { endedId: s.ended.item.id } : {}), pokes: mainPokes(s), spent: e?.spent ?? 0, forecast: pokeForecast({ context: s.anchor?.context ?? 0, tail: s.anchor?.tail ?? 0, previous: e?.lastPoke ?? null }), saved: ledger?.allowance ?? 0 });
@@ -180,8 +192,8 @@ function endSub(s: State, a: SubState, forget = false) { ++a.epoch; a.timer?.can
 function activeSub(s: State, a: SubState) { endSub(s, a); a.pokes = null; }
 function departSubs(s: State) { const owner = { ...s, inactive: true }; for (const c of s.charges.values()) if (c.sessionId === s.id && !c.owner) c.owner = owner; }
 function endSubs(s: State) { for (const a of s.subagents.values()) endSub(s, a, true); s.subagents.clear(); }
-function logSub($: EngineInterface, s: State, a: SubState, event: string, reason: ReasonCode, usage?: Usage, e = a.episode) {
-  log($, s, event, reason, usage, null, { kind: 'subagent', agentId: a.id, at: s.now, event, reason, epoch: a.epoch, items: [...a.owned.values()], ttl: a.ttl.ttl, ttlSource: a.ttl.source, context: e?.context ?? a.anchor?.context ?? null, ...(a.anchor ? { anchorAt: a.anchor.at } : {}), spent: e?.spent ?? 0, warms: e?.warms ?? 0, pokes: { count: pokesFor(a.pokes, subKey(a)).count, max: s.options.maxPokes }, ...(usage ? { usage } : {}), ...(e ? { ledger: budgetLedger({ context: e.context, ttl: a.ttl.ttl, spent: e.spent, warms: e.warms }) } : {}) });
+function logSub($: EngineInterface, s: State, a: SubState, event: string, reason: ReasonCode, usage?: Usage, e = a.episode, standing = true) {
+  log($, s, event, reason, usage, null, { kind: 'subagent', agentId: a.id, at: s.now, event, reason, epoch: a.epoch, items: [...a.owned.values()], ttl: a.ttl.ttl, ttlSource: a.ttl.source, context: e?.context ?? a.anchor?.context ?? null, ...(a.anchor ? { anchorAt: a.anchor.at } : {}), spent: e?.spent ?? 0, warms: e?.warms ?? 0, pokes: { count: pokesFor(a.pokes, subKey(a)).count, max: s.options.maxPokes }, ...(usage ? { usage } : {}), ...(e ? { ledger: budgetLedger({ context: e.context, ttl: a.ttl.ttl, spent: e.spent, warms: e.warms }) } : {}) }, undefined, standing);
 }
 /** The parent turn a sub-agent poke wakes: Claude Code hands the spawning parent an interim notification for it. */
 function subWake(s: State, a: SubState): number { return wakeForecast({ parentContext: a.parentContext ?? s.anchor?.context ?? a.anchor?.context ?? 0 }); }
@@ -259,18 +271,18 @@ export function keepwarmState(options: PluginOptions): State {
 }
 
 export async function keepwarmSessionStart($: EngineInterface, e: HookArgs<'session.start'>[1], next: HookArgs<'session.start'>[2], s: State) {
-  departSubs(s); endSubs(s); cancel($, s, 'idle'); s.poke = undefined; s.inFlight = false; s.override = null; s.anchor = null; s.observed = null; s.busy = false; s.closing = null; s.seen.clear(); s.monitors.clear(); s.session = emptySessionLedger(); s.lastOutcome = null; s.logError = undefined;
+  departSubs(s); endSubs(s); cancel($, s, 'idle'); s.poke = undefined; s.inFlight = false; s.override = null; s.anchor = null; s.observed = null; s.busy = false; s.closing = null; s.seen.clear(); s.monitors.clear(); s.session = emptySessionLedger(); s.lastOutcome = null; s.logError = undefined; s.skippedWritten = false;
   s.options = resolveKeepwarmOptions(s.config, await readOptionEnv($)); const logDir = pluginLogDir(await $.env.get('PLUGIN_LOG_DIR'), await $.env.get('HOME'), 'cache-live-control'); s.plog = new PluginLogQueue(logDir, 'keep-warm'); s.logOff = logDir === undefined; s.ttlEnv = await readTtlEnv($); s.ttl = resolveTtl(s.ttlEnv, null); s.id = await $.session.id(); s.now = await $.clock.now();
   const state = stateDirectory({ CACHE_LIVE_CONTROL_KEEPWARM_STATE_DIR: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM_STATE_DIR'), XDG_STATE_HOME: await $.env.get('XDG_STATE_HOME'), HOME: await $.env.get('HOME') }); s.stateDir = state.dir; s.stateWarning = state.warning; s.stateLast = '';
   $.command.register({ name: 'keepwarm', description: 'Control warming — /keepwarm [on|off|status] for this chat only; no argument shows state and spend.', argumentHint: '[on|off|status]', immediate: true });
-  await restore($, s, true);
+  await restore($, s, true); retainStates($, s);
   if (s.options.bad.length) plog($, s, 'error', 'bad-options', `bad options: ${s.options.bad.join(', ')}`, 'hooks/keepwarm.ts#session.start', { bad: s.options.bad });
   log($, s, 'LOADED'); paint($, s); return next(e);
 }
 export async function keepwarmPromptSubmit($: EngineInterface, e: HookArgs<'prompt.submit'>[1], next: HookArgs<'prompt.submit'>[2], s: State) {
   // This plugin's own poke is not activity: its turn runs, and the wait continues after it.
   if (e.origin?.kind === 'plugin' && s.poke && e.text === s.poke.text) { stopTimers(s); s.busy = true; return next(e); }
-  cancel($, s, 'busy', true); s.busy = true; queueLog($, s, 'cancel'); return next(e);
+  const stood = cancel($, s, 'busy', true); s.busy = true; queueLog($, s, 'cancel', stood); return next(e);
 }
 export async function* keepwarmTurnStep($: EngineInterface, e: HookArgs<'turn.step'>[1], next: HookArgs<'turn.step'>[2], s: State) {
   if (e.agentId) {
@@ -282,18 +294,19 @@ export async function* keepwarmTurnStep($: EngineInterface, e: HookArgs<'turn.st
       a.ttl = resolveTtl(s.ttlEnv, a.observed, 'subagent');
       a.anchor = { at: sentAt, context: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens, tail: u.output_tokens, model: u.model, ttl: a.ttl.ttl, ttlSource: a.ttl.source };
     } else a.anchor = null;
-    s.now = await $.clock.now(); logSub($, s, a, 'step', a.anchor ? 'eligible' : 'usage-unknown'); return result;
+    s.now = await $.clock.now(); logSub($, s, a, 'step', a.anchor ? 'eligible' : 'usage-unknown', undefined, a.episode, !!a.episode); return result;
   }
   // A step of the poke's own turn re-anchors the wait; any other main step is real activity and ends it.
   const poking = !!s.poke && (s.poke.turnId === e.turnId || !s.poke.turnId && !!s.poke.entered);
-  if (poking) { s.poke!.turnId = e.turnId; stopTimers(s); } else cancel($, s, 'busy', true);
+  // A step that ended no wait, closed no episode and is no poke's changes nothing: its row is not written.
+  let stood = poking || cancel($, s, 'busy', true); if (poking) { s.poke!.turnId = e.turnId; stopTimers(s); }
   s.busy = true;
   const epoch = s.epoch, id = s.id, sentAt = await $.clock.now(), previous = s.anchor, result = yield* next(e), u = result.usage;
   if (s.epoch !== epoch || s.id !== id) return result;
-  if (s.closing && !poking) { const closed = s.closing; s.closing = null; s.lastOutcome = closeLedger({ ledger: budgetLedger({ context: closed.context, ttl: s.ttl.ttl, spent: closed.spent, warms: closed.warms }), waitStartedAt: closed.started, originalExpiryAt: closed.originalExpiry, returnedAt: sentAt, usage: u, settled: !closed.pending, samePrefix: u ? u.model === closed.model && u.cache_read_input_tokens >= closed.context * 0.9 : null }); s.session = recordOutcome(s.session, s.lastOutcome); $.ui.toast(formatOutcome(s.lastOutcome), { timeoutMs: 10000 }); }
+  if (s.closing && !poking) { stood = true; const closed = s.closing; s.closing = null; s.lastOutcome = closeLedger({ ledger: budgetLedger({ context: closed.context, ttl: s.ttl.ttl, spent: closed.spent, warms: closed.warms }), waitStartedAt: closed.started, originalExpiryAt: closed.originalExpiry, returnedAt: sentAt, usage: u, settled: !closed.pending, samePrefix: u ? u.model === closed.model && u.cache_read_input_tokens >= closed.context * 0.9 : null }); s.session = recordOutcome(s.session, s.lastOutcome); $.ui.toast(formatOutcome(s.lastOutcome), { timeoutMs: 10000 }); }
   if (u && u.cache_read_input_tokens + u.cache_creation_input_tokens > 0) { if (previous) s.observed = observeTtl({ gapMs: sentAt - previous.at, read: u.cache_read_input_tokens, prevContext: previous.context }) ?? s.observed; s.ttl = resolveTtl(s.ttlEnv, s.observed); s.anchor = { at: sentAt, context: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens, tail: u.output_tokens, model: u.model, ttl: s.ttl.ttl, ttlSource: s.ttl.source }; } else s.anchor = null;
   if (poking && s.anchor && s.episode?.compacted) Object.assign(s.episode, { context: s.anchor.context, model: s.anchor.model, compacted: false });
-  s.now = await $.clock.now(); persist($, s); log($, s, 'step'); return result;
+  s.now = await $.clock.now(); persist($, s); log($, s, 'step', s.reason, undefined, s.episode, undefined, undefined, stood); return result;
 }
 export async function keepwarmTurnStart($: EngineInterface, e: HookArgs<'turn.start'>[1], next: HookArgs<'turn.start'>[2], s: State) {
   if (e.agentId) {
@@ -342,7 +355,7 @@ export async function keepwarmSessionEnd($: EngineInterface, e: HookArgs<'sessio
   // The final flush: the state file's removal, the snapshot and every row already queued, bounded so a slow write never holds the end.
   const flushed = await endFlush(Promise.all([s.stateWrites, s.stores]).then(() => flushLog($, s)), (ms, signal) => $.clock.sleep(ms, { signal }), next.signal);
   if (flushed !== undefined) $.ui.log(`keep-warm session end: ${flushed}`, { to: 'debug' });
-  s.anchor = null; s.seen.clear(); s.monitors.clear(); s.id = ''; s.session = emptySessionLedger(); s.busy = false; s.lastOutcome = null; s.observed = null; s.ttl = resolveTtl(s.ttlEnv, null);
+  s.anchor = null; s.seen.clear(); s.monitors.clear(); s.id = ''; s.skippedWritten = false; s.session = emptySessionLedger(); s.busy = false; s.lastOutcome = null; s.observed = null; s.ttl = resolveTtl(s.ttlEnv, null);
   const result = await next(e);
   if (e.reason === 'clear' || e.reason === 'resume') {
     s.id = result.sessionId; s.now = await $.clock.now(); s.stateLast = '';
@@ -355,19 +368,19 @@ export async function keepwarmSessionEnd($: EngineInterface, e: HookArgs<'sessio
 }
 
 export function registerKeepwarm(on: On, s: State) {
-  on('session.receive', async ($, e, next) => { if (e.agentId) { const a = s.subagents.get(e.agentId); if (a && !warmReceipt([{ role: 'user', text: e.text, toolUses: [] }], s.charges.get(a.id)?.text ?? '').own) { activeSub(s, a); if (e.origin?.kind === 'task-notification') { const id = /<task-id>([^<]+)<\/task-id>/.exec(e.text)?.[1]; if (id) a.owned.delete(id); } } } if (!e.agentId) { cancel($, s, 'busy', true); s.busy = true; queueLog($, s, 'cancel'); } return next(e); });
-  on('tool.call', async ($, e, next) => {
+  on('session.receive', ($, e, next) => untilAborted((async () => { if (e.agentId) { const a = s.subagents.get(e.agentId); if (a && !warmReceipt([{ role: 'user', text: e.text, toolUses: [] }], s.charges.get(a.id)?.text ?? '').own) { activeSub(s, a); if (e.origin?.kind === 'task-notification') { const id = /<task-id>([^<]+)<\/task-id>/.exec(e.text)?.[1]; if (id) a.owned.delete(id); } } } if (!e.agentId) { const stood = cancel($, s, 'busy', true); s.busy = true; queueLog($, s, 'cancel', stood); } return next(e); })(), next.signal));
+  on('tool.call', ($, e, next) => untilAborted((async () => {
     const result = await next(e);
     if (e.agentId && !result.isError && !result.deny) { const item = ownedFromTool(e.tool, e, result.result); if (item) { s.now = await $.clock.now(); own(subState(s, e.agentId), item, s.now); } }
     else if (!e.agentId && !result.isError && !result.deny && e.tool === 'Monitor') { const item = ownedFromTool(e.tool, e, result.result); if (item) s.monitors.add(item.id); }
     if (e.tool === 'TaskStop' && typeof e.task_id === 'string' && !result.isError && !result.deny) for (const a of s.subagents.values()) { if (a.owned.has(e.task_id)) { a.owned.delete(e.task_id); activeSub(s, a); } }
     return result;
-  });
-  on('classic.SubagentStop', async ($, e, next) => {
+  })(), next.signal));
+  on('classic.SubagentStop', ($, e, next) => untilAborted((async () => {
     const a = s.subagents.get(e.agent_id); if (a) { const snapshot = fromStop(e.background_tasks, s.now, new Set(a.owned.keys())); if (snapshot.known) a.owned = new Map([...a.owned].filter(([id]) => snapshot.items.some(i => i.id === id))); }
     return next(e);
-  });
-  on('classic.Stop', async ($, e, next) => {
+  })(), next.signal));
+  on('classic.Stop', ($, e, next) => untilAborted((async () => {
     const previous = s.episode; stopTimers(s); const epoch = ++s.epoch; s.busy = false;
     s.now = await $.clock.now(); if (s.epoch !== epoch) return next(e);
     const snapshot = fromStop(e.background_tasks, s.now, s.monitors); if (snapshot.known) s.seen = firstSeen(snapshot.items, s.seen, s.now); s.ended = snapshot.ended?.[0]; s.ttlEnv = await readTtlEnv($); s.ttl = resolveTtl(s.ttlEnv, s.observed);
@@ -375,7 +388,7 @@ export function registerKeepwarm(on: On, s: State) {
     if (previous) Object.assign(previous, { items: snapshot.items, known: snapshot.known, epoch });
     s.episode = previous ?? { pending: false, items: snapshot.items, known: snapshot.known, started: s.now, originalExpiry: (s.anchor?.at ?? s.now) + TTL_MS[s.ttl.ttl], context: s.anchor?.context ?? 0, model: s.anchor?.model ?? '', spent: 0, warms: 0, epoch, lastPoke: null };
     await arm($, s, epoch); return next(e);
-  });
-  on('classic.PostModelSwitch', async ($, e, next) => { endSubs(s); cancel($, s, 'idle'); s.anchor = null; s.observed = null; s.closing = null; persist($, s); log($, s, 'model-switch'); return next(e); });
-  on('command.run', { command: 'keepwarm' }, async ($, e) => { const action = parseControl(e.args); if (action === 'invalid') return { text: 'Usage: /keepwarm [on|off|status]' }; if (action !== 'status') await toggle($, s, action === 'on'); s.now = await $.clock.now(); return { text: formatState(view(s)) + subStatus(s) }; });
+  })(), next.signal));
+  on('classic.PostModelSwitch', ($, e, next) => untilAborted((async () => { endSubs(s); cancel($, s, 'idle'); s.anchor = null; s.observed = null; s.closing = null; persist($, s); log($, s, 'model-switch'); return next(e); })(), next.signal));
+  on('command.run', { command: 'keepwarm' }, ($, e, next) => untilAborted((async () => { const action = parseControl(e.args); if (action === 'invalid') return { text: 'Usage: /keepwarm [on|off|status]' }; if (action !== 'status') await toggle($, s, action === 'on'); s.now = await $.clock.now(); return { text: formatState(view(s)) + subStatus(s) }; })(), next.signal));
 }

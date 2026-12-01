@@ -27,7 +27,7 @@ function world(on: On, initial: Record<string, string> = {}) {
   on('process.run', async (_$, e) => {
     if (process.delayMs) await clock.sleep(process.delayMs);
     if (process.fails) throw new Error('append refused');
-    for (let i = 6; i < e.argv.length; i += 2) {
+    for (let i = 9; i < e.argv.length; i += 2) {
       const path = `${e.argv[4]}/${e.argv[i]}`;
       files.set(path, [...(files.get(path) ?? []), e.argv[i + 1]!]);
     }
@@ -419,7 +419,11 @@ describe('plugin log adapter', () => {
       w.process.fails = false;
       await $.command.run(run('main 1h'));
       await $.session.end({ reason: 'clear', sessionId: 's', resume: {} } as never);
+      // The next streak's line comes at its third failed write in a row.
       w.process.fails = true;
+      await $.command.run(run('main 1h'));
+      await $.session.end({ reason: 'clear', sessionId: 's', resume: {} } as never);
+      expect(fallback()).toHaveLength(1);
       await $.command.run(run('main 1h'));
       await $.session.end({ reason: 'clear', sessionId: 's', resume: {} } as never);
       expect(fallback()).toHaveLength(2);

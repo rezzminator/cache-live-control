@@ -206,6 +206,11 @@ def reply_window(lane):
 def main_log(lane):
     return [r for r in lane.get('log', []) if r.get('kind') != 'subagent']
 
+def request_anchors(log):
+    """The send times of the main requests, sorted: every main row carries the anchor of the request before it, and the plugin
+    writes no step row that ended no wait."""
+    return sorted({r['anchorAt'] for r in log if isinstance(r.get('anchorAt'), (int, float))})
+
 def main_pokes(lane, window):
     """The main chat's pokes inside the wait: every admission settled by one charged poke row and one visible poke in the
     transcript, in order, each counting itself against the cap and naming exactly the ids the plugin tracked, admitted 4
@@ -216,7 +221,7 @@ def main_pokes(lane, window):
     turns = poke_turns(lane['transcript'])
     if len(admits) != len(pokes) or len(turns) != len(pokes):
         raise ValueError(f'FAIL poke evidence: {len(admits)} admitted, {len(pokes)} charged, {len(turns)} in the transcript')
-    anchors = sorted(r['anchorAt'] for r in log if r.get('event') == 'step' and isinstance(r.get('anchorAt'), (int, float)))
+    anchors = request_anchors(log)
     results = []
     for n, (admit, poke, turn) in enumerate(zip(admits, pokes, turns), 1):
         at = timestamp(admit)
@@ -241,7 +246,7 @@ def main_pokes(lane, window):
 
 def no_lapse(lane, window):
     """No 5-minute gap between the main requests of the wait, its last request before it through the return."""
-    anchors = sorted(r['anchorAt'] for r in main_log(lane) if r.get('event') == 'step' and isinstance(r.get('anchorAt'), (int, float)))
+    anchors = request_anchors(main_log(lane))
     sent = [a for a in anchors if a <= window[0]][-1:] + [a for a in anchors if window[0] < a < window[1]] + [window[1]]
     gaps = [b - a for a, b in zip(sent, sent[1:])]
     if len(sent) < 2 or max(gaps) >= 300000:
@@ -356,7 +361,7 @@ def check_1h(lane, warm1h):
         return {'verdict': 'PASS ttl-1h refusal', 'ratio': ratio, 'gapMs': gap}
     if gap <= 3600000:
         raise ValueError('NOT RUN: main gap does not outlast 1h: ' + str(gap) + ' ms')
-    anchors = [r['anchorAt'] for r in main_log(lane) if r.get('event') == 'step' and isinstance(r.get('anchorAt'), (int, float)) and r['anchorAt'] <= window[0]]
+    anchors = [a for a in request_anchors(main_log(lane)) if a <= window[0]]
     pokes = [r for r in judged if r.get('event') == 'poke']
     if len(pokes) != 1 or len(admits) != 1 or not anchors:
         raise ValueError('FAIL prescribed 1h poke count/anchor absent')
