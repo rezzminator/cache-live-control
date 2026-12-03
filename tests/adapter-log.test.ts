@@ -16,7 +16,7 @@ function register(on: On, options: PluginOptions) {
   on('turn.step', async function* ($, e, next) { return yield* cacheTurnStep($, e, next, st); });
 }
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -68,7 +68,7 @@ function adapter(initial: Record<string, string>, options: Record<string, string
       if (controls.processFails) throw new Error('append refused');
       return run(argv, init?.cwd === undefined ? {} : { cwd: init.cwd });
     } },
-    fs: { read: (path: string) => readFile(path, 'utf8'), stat: async (path: string) => ({ size: (await stat(path)).size }) },
+    fs: { read: (path: string) => readFile(path, 'utf8'), exists: (path: string) => access(path).then(() => true, () => false), stat: async (path: string) => ({ size: (await stat(path)).size }) },
   } as unknown as EngineInterface;
   register(on, options);
   async function emit(name: string, e: Record<string, unknown>, next: (e: Record<string, unknown>) => Promise<Record<string, unknown>> = async (e) => e) {
