@@ -2,7 +2,7 @@
 
 Every release of cache-live-control. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `cache-live-control--v<version>`, with a GitHub release carrying the section below.
 
-## [Unreleased]
+## [0.11.2] — 2026-12-03
 
 ### Added
 
