@@ -1,6 +1,6 @@
 // The plugin's anonymous install count: at most one ping per UTC day (a random id, the version, the OS and
 // arch), started at a session start and never awaited by it. Every decision lives here: the off switches, the
-// id, the day, the payload, the post, the record and the notice; the adapter builds an InstallPingIo from `$`,
+// id, the day, the payload, the post and the record; the adapter builds an InstallPingIo from `$`,
 // starts installPingSend and logs the failure it returns as one warning.
 // It runs in the function-hook sandbox, with no Node API: files are read through the io and written by one
 // /bin/sh process, since $.fs.write sets no mode and has no exclusive create; the OS and arch come from
@@ -17,8 +17,6 @@ export const INSTALL_PING_OFFLINE = `${INSTALL_PING_PRODUCT.toUpperCase().replac
 export const INSTALL_PING_ENDPOINT = 'https://install-ping.rezzminator.workers.dev/v1/ping';
 /** The bound on the whole request, and on each file write. */
 export const INSTALL_PING_TIMEOUT_MS = 5000;
-/** Said once, by the run that creates the id; Claude Code puts the plugin's name before it. */
-export const INSTALL_PING_NOTICE = `anonymous install count on (random id, version, OS, arch); set ${INSTALL_PING_OFFLINE}=1 to turn it off`;
 
 export type InstallPingStep = 'env' | 'home' | 'version' | 'id' | 'day' | 'platform' | 'post' | 'record';
 export type InstallPingFailure = { step: InstallPingStep; endpoint: string; path: string; error: string };
@@ -39,7 +37,6 @@ export type InstallPingIo = {
   now: () => Promise<number>;
   sleep: (ms: number) => Promise<void>;
   fetch: (url: string, init: { method: 'POST'; headers: Record<string, string>; body: string }) => Promise<{ status: number; text: string }>;
-  log: (text: string) => void;
 };
 
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -182,7 +179,6 @@ export async function installPingSend(io: InstallPingIo, endpoint: string = INST
     step = 'id';
     path = `${dir}/install-id`;
     const { id, created } = await installPingId(io, dir, path);
-    if (created) io.log(INSTALL_PING_NOTICE);
     step = 'day';
     path = `${dir}/install-ping-day`;
     const dayPath = path;

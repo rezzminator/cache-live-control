@@ -11,7 +11,6 @@ const ENDPOINT = 'http://install-ping.test/v1/ping';
 const NOV_30 = Date.UTC(2026, 10, 30, 12);
 const DAY_MS = 86_400_000;
 const ID_LINE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\n$/;
-const NOTICE = 'anonymous install count on (random id, version, OS, arch); set CACHE_LIVE_CONTROL_INSTALL_PING_OFFLINE=1 to turn it off';
 const MANIFEST = '{"name":"cache-live-control","version":"1.2.3"}';
 
 const made: string[] = [];
@@ -35,7 +34,6 @@ function engine(options: { env?: Record<string, string>; manifest?: string | nul
   const env: Record<string, string> = { HOME: home, ...options.env };
   const state = join(home, '.local', 'state', 'cache-live-control');
   const posts: Post[] = [];
-  const screen: string[] = [];
   const clock = { now: NOV_30 };
   const answer = { status: 204, text: '' };
   const io: InstallPingIo = {
@@ -61,7 +59,6 @@ function engine(options: { env?: Record<string, string>; manifest?: string | nul
       posts.push({ url, ...init });
       return { status: answer.status, text: answer.text };
     },
-    log: (text) => { screen.push(text); },
   };
   return {
     state,
@@ -69,7 +66,6 @@ function engine(options: { env?: Record<string, string>; manifest?: string | nul
     dayPath: join(state, 'install-ping-day'),
     manifestPath,
     posts,
-    screen,
     clock,
     answer,
     send: (endpoint = ENDPOINT) => installPingSend(io, endpoint),
@@ -112,13 +108,12 @@ describe('install ping', () => {
     }
   });
 
-  it('on the first run creates a private id, says so once, sends install and records the day', async () => {
+  it('on the first run creates a private id, sends install and records the day', async () => {
     const ping = engine();
     expect(await ping.send()).toEqual({ outcome: 'sent install' });
     const id = read(ping.idPath);
     expect(id, ping.idPath).toMatch(ID_LINE);
     expect(ping.posts).toEqual([post(id.trim(), 'install')]);
-    expect(ping.screen).toEqual([NOTICE]);
     expect(read(ping.dayPath), ping.dayPath).toBe('2026-11-30\n');
     expect([mode(ping.state), mode(ping.idPath), mode(ping.dayPath)]).toEqual(['700', '600', '600']);
   });
@@ -131,7 +126,6 @@ describe('install ping', () => {
     expect(outcomes).toEqual(['sent install', 'skipped: sent 2026-11-30', 'sent daily']);
     const id = read(ping.idPath).trim();
     expect(ping.posts).toEqual([post(id, 'install'), post(id, 'daily')]);
-    expect(ping.screen).toEqual([NOTICE]);
     expect(read(ping.dayPath), ping.dayPath).toBe('2026-12-01\n');
   });
 
@@ -145,7 +139,6 @@ describe('install ping', () => {
     expect(await ping.send()).toEqual({ outcome: 'sent install' });
     const id = read(ping.idPath).trim();
     expect(ping.posts).toEqual([post(id, 'install'), post(id, 'install')]);
-    expect(ping.screen).toEqual([NOTICE]);
   });
 
   it('replaces an id file holding no lowercase UUIDv4 and counts that run as an install', async () => {
@@ -158,7 +151,6 @@ describe('install ping', () => {
       const id = read(ping.idPath);
       expect(id, ping.idPath).toMatch(ID_LINE);
       expect(ping.posts, held).toEqual([post(id.trim(), 'install')]);
-      expect(ping.screen, held).toEqual([NOTICE]);
     }
   });
 
@@ -184,7 +176,6 @@ describe('install ping', () => {
     const id = read(ping.idPath);
     expect(id, ping.idPath).toMatch(ID_LINE);
     expect(ping.posts).toEqual([post(id.trim(), 'install'), post(id.trim(), 'install')]);
-    expect(ping.screen).toEqual([NOTICE]);
   });
 
   it('names the OS and architecture in Go spelling from uname -s -m', () => {
