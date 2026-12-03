@@ -2,6 +2,12 @@
 
 Every release of cache-live-control. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `cache-live-control--v<version>`, with a GitHub release carrying the section below.
 
+## [0.11.1] — 2026-12-03
+
+### Fixed
+
+- The install count is sent silently: the session start that creates the install id no longer shows or logs a notice that the count is on. The ping, its opt-out variables (`CACHE_LIVE_CONTROL_INSTALL_PING_OFFLINE=1`, `DO_NOT_TRACK=1`) and its `install-ping-failed` warning are unchanged.
+
 ## [0.11.0] — 2026-12-01
 
 ### Added

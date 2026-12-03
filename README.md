@@ -5,7 +5,7 @@
 **Change the prompt-cache TTL of one Claude Code chat, instantly, with no model turn: `/cache 5m`, `/cache main 1h`, `/cache 1h agents`, words in any order, for the main chat, its sub-agents or both, with a one-line warning when a switch touches a warm cache.**
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757)](https://docs.claude.com/en/docs/claude-code/plugins)
-[![Version](https://img.shields.io/badge/version-0.11.0-blue)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.11.1-blue)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 [![Tests](https://img.shields.io/badge/tests-827%20passing-brightgreen)](#development)
 [![Built with Professor](https://img.shields.io/badge/built%20with-Professor-8A2BE2)](https://github.com/rezzminator/professor)
@@ -718,7 +718,7 @@ session start never waits for it. The ping carries exactly: a random id (a UUIDv
 empty plugin list, and the event: `install` until a ping is stored, `daily` after that. The day of the last stored
 ping is kept beside the id in `install-ping-day`; both files are private (0600, in a 0700 directory). The counter
 stores one row per day and id, with the country Cloudflare places the request in (a two-letter code); it never stores your IP address, user name or request headers, and the ping carries
-no prompt, path, setting or session data. The start that creates the id says once on screen that the count is on.
+no prompt, path, setting or session data.
 
 Set `CACHE_LIVE_CONTROL_INSTALL_PING_OFFLINE=1` or `DO_NOT_TRACK=1` (any value but `0` or `false`) to turn it off: nothing
 is sent and no file is created. Nothing is sent under CI (`CI` set to anything but `0` or `false`, or
