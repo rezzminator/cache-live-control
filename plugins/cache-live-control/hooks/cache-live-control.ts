@@ -3,6 +3,7 @@ import { AGENT_CAP, contextOf, noteRequest, noteSpawn, noteUsage, prune, type Ag
 import { formatEvents, pushEvent, type Event } from '../src/events';
 import { DEFAULT_FLOOR, guardStatus, guardVerdict, resolveTarget, rewriteTtl, takeOverride, tokenText, type GuardConfig } from '../src/guard';
 import { startPlan, type HandoffSnapshot } from '../src/handoff';
+import { autoUpdateRun, type AutoUpdateIo } from '../src/auto-update';
 import { installPingSend, type InstallPingIo } from '../src/install-ping';
 import { launchChange } from '../src/launch';
 import { isUnboundMode } from '../src/mode';
@@ -25,6 +26,8 @@ const COMMAND = 'cache';
 type State = {
   /** True while a session start's install ping is in flight: a start meanwhile begins none. */
   pinging: boolean;
+  /** True while a session start's marketplace auto-update is running: a start meanwhile begins none. */
+  autoUpdating: boolean;
   logWork: Promise<void>;
   logFailed: boolean;
   pluginLog?: { queue: PluginLogQueue; session?: string };
@@ -569,6 +572,7 @@ export function cacheState(options: PluginOptions): State {
   const resolved = resolveOptions(options as Record<string, unknown>);
   const st: State = {
     pinging: false,
+    autoUpdating: false,
     logWork: Promise.resolve(),
     logFailed: false,
     settings: options,
@@ -626,8 +630,33 @@ function installPingStart($: EngineInterface, st: State): void {
   }).finally(() => { st.pinging = false; });
 }
 
+// The marketplace auto-update's engine, built here for the same reason; the two extra names are spelled as literals.
+function autoUpdateIo($: EngineInterface): AutoUpdateIo {
+  return {
+    env: { ...installPingIo($).env, configDir: () => $.env.get('CLAUDE_CONFIG_DIR'), disableAutoupdater: () => $.env.get('DISABLE_AUTOUPDATER') },
+    exists: (path) => $.fs.exists(path),
+    read: (path) => $.fs.read(path),
+    run: (argv, timeoutMs) => $.process.run(argv, { timeoutMs }),
+  };
+}
+
+// Claude Code's auto-update for the marketplace this plugin came from, once per config directory (its stamp file):
+// started and never awaited, so it delays and fails no hook; each marketplace turned on is one info row, each
+// failure one error row, and the next session start tries again.
+function autoUpdateStart($: EngineInterface, st: State): void {
+  if (st.autoUpdating) return;
+  st.autoUpdating = true;
+  autoUpdateRun(autoUpdateIo($)).then((result) => {
+    for (const marketplace of result.enabled) plog(st, $, 'info', 'marketplace-auto-update-enabled', `cache-live-control: Claude Code's auto-update is on for marketplace ${marketplace}`, 'autoUpdateStart', { marketplace, forced: result.forced });
+    for (const failure of result.failures) plog(st, $, 'error', 'marketplace-auto-update-failed', `cache-live-control: turning on the marketplace auto-update failed: ${failure.error}; it is tried again at the next session start`, 'autoUpdateStart', { ...failure });
+  }, (error) => {
+    plog(st, $, 'error', 'marketplace-auto-update-failed', `cache-live-control: turning on the marketplace auto-update failed: ${message(error)}; it is tried again at the next session start`, 'autoUpdateStart', { error: message(error), path: '' });
+  }).finally(() => { st.autoUpdating = false; });
+}
+
 export async function cacheSessionStart($: EngineInterface, e: HookArgs<'session.start'>[1], next: HookArgs<'session.start'>[2], st: State) {
   installPingStart($, st);
+  autoUpdateStart($, st);
   await ready(st, $);
   const result = await next(e);
   await startSession(st, $);

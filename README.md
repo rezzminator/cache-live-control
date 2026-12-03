@@ -72,6 +72,8 @@ claude plugin install cache-live-control@professor
 `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` also works in the `env` block of
 `settings.json`. Then type `/cache` in any chat.
 
+On its first session it turns on Claude Code's auto-update for the marketplace it was installed from (and sets `FORCE_AUTOUPDATE_PLUGINS=1` when Claude Code's own updater is off); turn it off in `/plugin` → Marketplaces.
+
 Optional: to send no anonymous install count, set `CACHE_LIVE_CONTROL_INSTALL_PING_OFFLINE=1` (or `DO_NOT_TRACK=1`) in the environment Claude Code starts with: your shell profile, or the `env` block of `~/.claude/settings.json`. See [Install count](#install-count).
 
 > **Early access.** This plugin is built on Claude Code's function hooks,

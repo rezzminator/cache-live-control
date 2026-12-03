@@ -103,7 +103,7 @@ async function installPingRefusal(io: InstallPingIo, endpoint: string): Promise<
 }
 
 /** `${XDG_STATE_HOME:-$HOME/.local/state}/{product}`; a relative XDG_STATE_HOME is ignored, as the XDG spec says. */
-async function installPingDir(io: InstallPingIo): Promise<string> {
+export async function installPingDir(io: Pick<InstallPingIo, 'env'>): Promise<string> {
   const xdg = (await io.env.xdgStateHome())?.trim();
   if (xdg?.startsWith('/')) return `${xdg.replace(/\/+$/, '')}/${INSTALL_PING_PRODUCT}`;
   const home = (await io.env.home())?.trim();
@@ -124,7 +124,7 @@ async function installPingRead(io: InstallPingIo, path: string): Promise<string 
 }
 
 /** False when `create` found the file already there. */
-async function installPingWrite(io: InstallPingIo, how: 'create' | 'replace', dir: string, path: string, text: string): Promise<boolean> {
+export async function installPingWrite(io: Pick<InstallPingIo, 'run'>, how: 'create' | 'replace', dir: string, path: string, text: string): Promise<boolean> {
   const out = await io.run(['/bin/sh', '-c', INSTALL_PING_WRITE_SCRIPT, 'install-ping', how, dir, path, text], INSTALL_PING_TIMEOUT_MS);
   if (how === 'create' && out.exitCode === 3) return false;
   if (out.exitCode !== 0) throw new Error(`/bin/sh exited ${out.exitCode} writing ${path}: ${out.stderr.trim() || 'no stderr'}`);
