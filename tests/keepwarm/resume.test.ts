@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { restoreAnchor, snapshotSession, pickRestore, staleKeys, sessionKey, sessionPrefix, RESTORE_HORIZON_MS } from '../../plugins/cache-live-control/src/keepwarm/resume.ts';
+import { restoreAnchor, restoredObserved, snapshotSession, pickRestore, staleKeys, sessionKey, sessionPrefix, supersededBy, RESTORE_HORIZON_MS } from '../../plugins/cache-live-control/src/keepwarm/resume.ts';
 function call<T>(fn: () => T): T | string { try { return fn(); } catch (error) { return String(error); } }
 const ledger = { spent: 5, warms: 1, episodes: 0, estimatedNet: 0, unknown: 0 };
 const anchor = { at: 100, context: 50000, tail: 2, model: 'claude-haiku-5-5', ttl: '5m' as const, ttlSource: 'env' as const };
@@ -17,6 +17,9 @@ test.each([
   [{ ...saved, savedAt: -1 }, { kind: 'rejected', reason: 'invalid-record' }],
   [{ version: 1, sessionId: 'session-1', anchor, ledger }, { kind: 'rejected', reason: 'invalid-record' }],
 ] as const)('restore %#', (value, expected) => expect(call(() => restoreAnchor(value, { sessionId: 'session-1', now: 200 }))).toEqual(expected));
+test.each([
+  [anchor, null], [{ ...anchor, ttl: '1h', ttlSource: 'observed' }, '1h'], [{ ...anchor, ttlSource: 'observed' }, '5m'], [{ ...anchor, ttl: '1h', ttlSource: 'env-1h' }, null], [null, null],
+] as const)('a restored anchor brings back only an observed TTL %#', (value, expected) => expect(restoredObserved(value)).toBe(expected));
 test('snapshot allowlists numeric metadata and cannot restore a grant', () => {
   const actual = call(() => snapshotSession({ sessionId: 'session-1', savedAt: 150, anchor, ledger, enabled: true, tasks: ['secret'] } as Parameters<typeof snapshotSession>[0]));
   expect(actual).toEqual(saved);
@@ -45,4 +48,16 @@ test('snapshots past the horizon are pruned, readable or not; fresh ones, unaged
     { key: 'other', value: { savedAt: 0 } },
   ];
   expect(call(() => staleKeys(entries, { now }))).toEqual(['session:session-1:b', 'session:session-2:e']);
+});
+test.each([
+  ['another copy claimed after this copy started', [{ key: 'session:session-1:new', value: { ...saved, savedAt: 300, claimedAt: 251 } }], true],
+  ['another copy claimed before this copy started', [{ key: 'session:session-1:old', value: { ...saved, claimedAt: 250 } }], false],
+  ['another copy saved later but claimed nothing', [{ key: 'session:session-1:other', value: { ...saved, savedAt: 900 } }], false],
+  ['this copy claimed its own wait', [{ key: 'session:session-1:self', value: { ...saved, claimedAt: 900 } }], false],
+  ['another session was claimed', [{ key: 'session:session-2:new', value: { ...saved, sessionId: 'session-2', claimedAt: 900 } }], false],
+  ['an unreadable record', [{ key: 'session:session-1:new', value: 'claimedAt' }], false],
+] as const)('a copy stands down only for a newer copy\'s claim on its session: %s', (_name, entries, expected) => expect(call(() => supersededBy(entries, { sessionId: 'session-1', instance: 'self', startedAt: 250 }))).toBe(expected));
+test('a snapshot carries a claim only when the copy made one', () => {
+  expect(call(() => snapshotSession({ sessionId: 'session-1', savedAt: 150, anchor, ledger, claimedAt: 140 }))).toStrictEqual({ ...saved, claimedAt: 140 });
+  expect(Object.keys(snapshotSession({ sessionId: 'session-1', savedAt: 150, anchor, ledger }))).toEqual(['version', 'sessionId', 'savedAt', 'anchor', 'ledger']);
 });

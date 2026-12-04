@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { warmReceipt, ownedFromTool, firstSeen, fromStop, reconcile, sanitizeLabel, type TaskSummary } from '../../plugins/cache-live-control/src/keepwarm/waits.ts';
+import { warmReceipt, ownedFromTool, firstSeen, fromStop, fromAgents, reconcile, sanitizeLabel, type TaskSummary } from '../../plugins/cache-live-control/src/keepwarm/waits.ts';
 function call<T>(fn: () => T): T | string { try { return fn(); } catch (error) { return String(error); } }
 test('snapshot forms and sanitized producer labels', () => {
   const tasks = [
@@ -36,6 +36,21 @@ test('terminal refinement and independent first-seen times', () => {
   for (const status of ['idle', undefined] as const) expect(reconcile(items, status ? [{ id: 'a', status }] : [], true).items).toEqual([items[1]]);
   for (const status of ['pending', 'running', 'waiting'] as const) expect(reconcile(items, [{ id: 'a', status }], true).items).toEqual(items);
   expect(call(() => firstSeen(items, new Map([['a', 1], ['gone', 2]]), 3))).toEqual(new Map([['a', 1], ['b', 3]]));
+});
+test('a reload rediscovers the main chat\'s pending, running and waiting subagents as waiting items, exactly as a Stop names them', () => {
+  const agents = [
+    { id: 'a082bbc606815fcf7', status: 'running', description: 'Audit\nthe build', kind: 'local_agent', startTime: 1000 }, { id: 'child', status: 'running', description: 'Nested', parentId: 'a082bbc606815fcf7', kind: 'local_agent' },
+    { id: 'done', status: 'completed', description: 'Done', kind: 'local_agent' }, { id: 'idle', status: 'idle', description: 'Idle', kind: 'local_agent' },
+    { id: 'held', status: 'waiting', description: 'Held', kind: 'local_agent', startTime: 2000 }, { id: 'queued', status: 'pending', description: 'Queued', kind: 'local_agent', startTime: Number.NaN },
+    { id: 'mate', status: 'running', description: 'Teammate', kind: 'in_process_teammate', teammateId: 'mate@team' }, { id: 'old-mate', status: 'running', description: 'Old teammate', teammateId: 'old@team' },
+    { id: 'old-build', status: 'running', description: 'Old build' },
+  ] as const;
+  expect(call(() => fromAgents(agents))).toEqual({
+    items: [{ id: 'a082bbc606815fcf7', kind: 'agent', label: 'Audit the build' }, { id: 'held', kind: 'agent', label: 'Held' }, { id: 'queued', kind: 'agent', label: 'Queued' }, { id: 'old-build', kind: 'agent', label: 'Old build' }],
+    started: new Map([['a082bbc606815fcf7', 1000], ['held', 2000]]),
+  });
+  expect(fromAgents(agents.slice(0, 1)).items).toEqual(fromStop([{ id: 'a082bbc606815fcf7', type: 'subagent', status: 'running', description: 'Audit\nthe build' } as TaskSummary], 0).items);
+  expect(call(() => fromAgents([]))).toEqual({ items: [], started: new Map() });
 });
 
 test.each([

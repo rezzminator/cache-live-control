@@ -80,7 +80,8 @@ with tempfile.TemporaryDirectory() as d:
  if sys.argv[2]=='fifo': os.mkfifo(p)
  elif sys.argv[2]=='symlink':\n  target=pathlib.Path(d)/'target';target.write_text('{}\\n');p.symlink_to(target)
  else:
-  with p.open('wb') as f: f.write(b' '*(70*1024*1024))
+  # Sparse: the reader refuses by size before reading, and writing 70 MiB raced the helper's 5 s timeout under a loaded suite.
+  with p.open('wb') as f: f.truncate(70*1024*1024)
  try: m.rows(p)
  except (ValueError,OSError,RuntimeError): sys.exit(0)
  sys.exit(1)`.replaceAll('sys.argv[2]', JSON.stringify(kind)));

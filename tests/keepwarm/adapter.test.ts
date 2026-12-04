@@ -235,3 +235,24 @@ test.each(['stop-first', 'complete-first'])('a compaction inside the poke turn t
   expect(h.rows().filter((r: any) => r.event === 'decision').at(-1)).toMatchObject({ ttl: '1h', context: 30000, ledger: { warms: 1 } });
   await h.advance(2880000); expect(h.submits.at(-1)!.text).toBe(poke('2/4', '- agent `a`: Audit sk-test-123, pending 52m'));
 });
+test.each(['anchor', 'observed-1h', 'no-anchor', 'list-failed'])('a plugin reload mid-wait rediscovers the running main agent and arms the poke the Stop armed: %s', async kind => {
+  const h = new Harness(); await h.arm(); const stopAt = h.pending[0]!.at;
+  // The anchor row shares one store with the copy loaded before the reload, whose timer outlives it as a hot reload's does.
+  const reloaded = new Harness({}, { PLUGIN_LOG_DIR: 'logs' }); reloaded.values = kind === 'no-anchor' ? new Map() : kind === 'anchor' ? h.values : new Map(h.values); reloaded.now = h.now + 1000;
+  // A 1h TTL keep-warm had observed, not read from a variable: the reloaded process cannot observe it again before the cache expires.
+  if (kind === 'observed-1h') { const saved = h.snapshot(); reloaded.values = new Map([[[...h.values.keys()][0]!, { ...saved, anchor: { ...saved.anchor, ttl: '1h', ttlSource: 'observed' } }]]); reloaded.now = saved.anchor.at + 1200000; }
+  reloaded.agents = [{ id: 'a', status: 'running', description: 'Audit sk-test-123', kind: 'local_agent', startTime: h.now - 120000 }, { id: 'nested', status: 'running', description: 'Nested', parentId: 'a' }] as any;
+  if (kind === 'list-failed') reloaded.engine.agent.list = async () => { throw new Error('roster unavailable'); };
+  await reloaded.start();
+  const rows = reloaded.writes.map(w => JSON.parse(w)).filter((r: any) => r.event !== 'loaded').map((r: any) => [r.level, r.event, r.event === 'decision' ? [r.detail.reason, r.detail.ttl, r.detail.items] : r.detail]);
+  if (kind === 'anchor' || kind === 'observed-1h') {
+    expect(rows).toEqual([['info', 'decision', ['eligible', kind === 'anchor' ? '5m' : '1h', [{ id: 'a', kind: 'agent' }]]]]);
+    const fireAt = kind === 'anchor' ? stopAt : h.snapshot().anchor.at + 2880000;
+    expect(reloaded.pending.map(t => t.at)).toEqual([fireAt]);
+    await reloaded.advance(fireAt - reloaded.now); expect(reloaded.submits).toEqual([{ text: poke('1/4', `- agent \`a\`: Audit sk-test-123, pending ${kind === 'anchor' ? '6m' : '50m'}`) }]);
+    if (kind === 'anchor') { await h.advance(fireAt - h.now); expect(h.submits).toEqual([]); expect(h.writes.map(w => JSON.parse(w)).filter((r: any) => r.event === 'superseded').map((r: any) => [r.level, r.msg])).toEqual([['debug', 'a reloaded copy claimed this wait; this copy sends no poke']]); }
+  } else {
+    expect(rows).toEqual(kind === 'no-anchor' ? [['debug', 'reseed-skipped', { reason: 'no-anchor' }]] : [['error', 'agent-list-failed', expect.anything()]]);
+    expect(reloaded.pending).toEqual([]);
+  }
+});

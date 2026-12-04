@@ -75,6 +75,7 @@ test('a busy chat with no wait writes its load, first skipped-compaction and no-
   await h.stop([]); await h.step(); await h.stop(); await h.step();
   expect(h.writes.map((w, i) => [h.paths[i], JSON.parse(w).event, JSON.parse(w).detail.outcome ?? JSON.parse(w).detail.reason])).toEqual([
     ['logs/cache-live-control/debug.jsonl', 'loaded', 'idle'],
+    ['logs/cache-live-control/debug.jsonl', 'reseed-skipped', 'no-anchor'],
     ['logs/cache-live-control/debug.jsonl', 'compact', 'skipped'],
     ['logs/cache-live-control/info.jsonl', 'decision', 'eligible'],
     ['logs/cache-live-control/debug.jsonl', 'step', 'busy'],
