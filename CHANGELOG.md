@@ -2,6 +2,13 @@
 
 Every release of cache-live-control. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `cache-live-control--v<version>`, with a GitHub release carrying the section below.
 
+## [0.11.3] — 2026-12-04
+
+### Fixed
+
+- A retention sweep no longer warns when another session removed a file it listed; a failure that writes nothing still warns.
+- Keep-warm survives a plugin reload: after `/reload-plugins` or an update, session start rediscovers the main chat's pending, running or waiting sub-agents from the agent list and arms the poke as their stop did; shells, Monitors and sub-agents' own waits return at the next stop. A restored anchor brings back the TTL keep-warm had observed, so a 1 h chat no longer falls back to 5 m after a reload. The reloaded copy saves a claim before it arms; an older copy whose timer outlived the reload sends nothing and logs `superseded`.
+
 ## [0.11.2] — 2026-12-03
 
 ### Added

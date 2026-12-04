@@ -1,7 +1,8 @@
 import type { Ttl, TtlSource } from './ttl';
 import type { SessionLedger } from './budget';
 export interface Anchor { at: number; context: number; tail: number; model: string; ttl: Ttl; ttlSource: TtlSource }
-export interface SavedSession { version: 1; sessionId: string; savedAt: number; anchor: Anchor | null; ledger: SessionLedger }
+/** `claimedAt`: when this copy of the plugin rediscovered the session's wait at a reload and armed it; never restored. */
+export interface SavedSession { version: 1; sessionId: string; savedAt: number; anchor: Anchor | null; ledger: SessionLedger; claimedAt?: number }
 export const RESTORE_HORIZON_MS = 7 * 86_400_000;
 export type RestoreResult = { kind: 'absent' } | { kind: 'restored'; anchor: Anchor | null; ledger: SessionLedger; savedAt: number } | { kind: 'rejected'; reason: 'session-mismatch' | 'invalid-record' | 'future-anchor' };
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -20,9 +21,18 @@ export function restoreAnchor(value: unknown, { sessionId, now }: { sessionId: s
   const saved = snapshotSession({ sessionId, savedAt: value.savedAt, anchor: a as unknown as Anchor | null, ledger: l as unknown as SessionLedger });
   return { kind: 'restored', anchor: saved.anchor, ledger: saved.ledger, savedAt: saved.savedAt };
 }
-export function snapshotSession({ sessionId, savedAt, anchor, ledger }: { sessionId: string; savedAt: number; anchor: Anchor | null; ledger: SessionLedger }): SavedSession {
-  return { version: 1, sessionId, savedAt, anchor: anchor ? { at: anchor.at, context: anchor.context, tail: anchor.tail, model: anchor.model, ttl: anchor.ttl, ttlSource: anchor.ttlSource } : null, ledger: { spent: ledger.spent, warms: ledger.warms, episodes: ledger.episodes, estimatedNet: ledger.estimatedNet, unknown: ledger.unknown } };
+export function snapshotSession({ sessionId, savedAt, anchor, ledger, claimedAt }: { sessionId: string; savedAt: number; anchor: Anchor | null; ledger: SessionLedger; claimedAt?: number }): SavedSession {
+  return { version: 1, sessionId, savedAt, anchor: anchor ? { at: anchor.at, context: anchor.context, tail: anchor.tail, model: anchor.model, ttl: anchor.ttl, ttlSource: anchor.ttlSource } : null, ledger: { spent: ledger.spent, warms: ledger.warms, episodes: ledger.episodes, estimatedNet: ledger.estimatedNet, unknown: ledger.unknown }, ...(claimedAt === undefined ? {} : { claimedAt }) };
 }
+/** A hot reload keeps the old copy's timers running until it unloads, while the new copy rediscovers and arms the same wait: the old
+ * copy stands down once another copy's record for this session claimed the wait after this copy started. A second process on the
+ * same session claims nothing, since its agent list holds none of this one's agents. */
+export function supersededBy(entries: readonly { key: string; value: unknown }[], { sessionId, instance, startedAt }: { sessionId: string; instance: string; startedAt: number }): boolean {
+  const prefix = sessionPrefix(sessionId), own = sessionKey(sessionId, instance);
+  return entries.some(({ key, value }) => key.startsWith(prefix) && key !== own && record(value) && typeof value.claimedAt === 'number' && value.claimedAt > startedAt);
+}
+/** The TTL a restored send anchor had observed, which a fresh process cannot observe again until its next long gap; else null. */
+export function restoredObserved(anchor: Anchor | null): Ttl | null { return anchor?.ttlSource === 'observed' ? anchor.ttl : null; }
 export function sessionPrefix(sessionId: string): string { return `session:${encodeURIComponent(sessionId)}:`; }
 export function sessionKey(sessionId: string, instance: string): string { return sessionPrefix(sessionId) + instance; }
 export function pickRestore(values: readonly unknown[], at: { sessionId: string; now: number }): RestoreResult {

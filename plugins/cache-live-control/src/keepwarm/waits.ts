@@ -33,9 +33,21 @@ export function reconcile(items: readonly WaitItem[], agents: readonly Pick<Agen
   for (const item of items) {
     const status = item.kind === 'agent' ? statuses.get(item.id) : undefined;
     if (status === 'completed' || status === 'failed' || status === 'killed') ended.push({ item, ended: status });
-    else if (!pendingOnly || item.kind !== 'agent' || status === 'pending' || status === 'running' || status === 'waiting') kept.push(item);
+    else if (!pendingOnly || item.kind !== 'agent' || agentPending(status)) kept.push(item);
   }
   return { items: kept, ended };
+}
+/** Whether an agent still holds its waiter: not started yet, running a turn, or held on its own background work or Agent call. */
+export function agentPending(status: string | undefined): boolean { return status === 'pending' || status === 'running' || status === 'waiting'; }
+/** An agent as Claude Code's agent list gives it; `kind`, `teammateId` and `startTime` are absent from older Claude Code builds' records. */
+export type ListedAgent = Pick<AgentInfo, 'id' | 'status' | 'parentId' | 'description'> & { kind?: string; teammateId?: string; startTime?: number };
+/** The main chat's wait as a plugin reload finds it: each subagent the main loop spawned (no `parentId`) that is still pending, running
+ * or waiting, an `agent` item spelled as `fromStop` spells a sub-agent task, with when it started. A teammate is never one: `kind` is
+ * `local_agent`, or, on a build listing no `kind`, the agent has no `teammateId`. Shells, Monitors and sub-agents' own waits are not
+ * listed by Claude Code, so they return at the next Stop. */
+export function fromAgents(agents: readonly ListedAgent[]): { items: WaitItem[]; started: Map<string, number> } {
+  const listed = agents.filter(agent => agentPending(agent.status) && !agent.parentId && (agent.kind === undefined ? agent.teammateId === undefined : agent.kind === 'local_agent'));
+  return { items: listed.map(agent => ({ id: agent.id, kind: 'agent', label: sanitizeLabel(agent.description) })), started: new Map(listed.flatMap(agent => typeof agent.startTime === 'number' && Number.isFinite(agent.startTime) && agent.startTime > 0 ? [[agent.id, agent.startTime] as const] : [])) };
 }
 export function firstSeen(items: readonly WaitItem[], previous: ReadonlyMap<string, number>, now: number): Map<string, number> {
   return new Map(items.map(item => [item.id, Math.min(previous.get(item.id) ?? now, now)]));

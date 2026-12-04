@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { RETENTION_SCRIPT, stateRetentionArgv } from '../../plugins/cache-live-control/src/keepwarm/retention.ts';
+import { RETENTION_SCRIPT, retentionFailure, stateRetentionArgv } from '../../plugins/cache-live-control/src/keepwarm/retention.ts';
 import { Harness } from './stand-in.ts';
 
 const dirs: string[] = [];
@@ -14,6 +14,14 @@ test.each([
   { name: 'no sessions directory', dir: '', argv: undefined },
   { name: 'a relative sessions directory', dir: 'state/sessions', argv: undefined },
 ])('the state retention for $name', ({ dir, argv }) => expect(stateRetentionArgv(dir, 's1')).toEqual(argv));
+
+const VANISHED = "find: '/s/a.json': No such file or directory\nfind: '/s/b.json': No such file or directory\n";
+test.each([
+  { name: 'exit 0', out: { exitCode: 0, stderr: 'find: permission denied\n' }, failure: undefined },
+  { name: 'only vanished files', out: { exitCode: 1, stderr: VANISHED }, failure: undefined },
+  { name: 'a non-zero exit with no stderr', out: { exitCode: 2, stderr: '' }, failure: 'exited 2: ' },
+  { name: 'vanished files beside a permission error', out: { exitCode: 1, stderr: `${VANISHED}find: '/s': Permission denied\n` }, failure: "exited 1: find: '/s': Permission denied" },
+])('the retention failure for $name', ({ out, failure }) => expect(retentionFailure(out)).toBe(failure));
 
 test('the retention deletes the state files untouched past 14 days, sparing the running session and every younger file', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kw-retention-')); dirs.push(dir);
@@ -28,18 +36,20 @@ test('the retention deletes the state files untouched past 14 days, sparing the 
   expect(spawnSync(gone[0]!, gone.slice(1), { cwd: '/', encoding: 'utf8' }).status).toBe(0);
 });
 
-test('session start runs the state retention once from /, and a failed one is one warning row', async () => {
+test.each([
+  { name: 'a failed one is one warning row', stderr: 'find: permission denied\n', rows: ['deleting session state files older than 14 days failed: exited 1: find: permission denied; they stay until the next session start'] },
+  { name: 'files another session already deleted are no warning row', stderr: VANISHED, rows: [] },
+  { name: 'files another session already deleted beside a permission error name only the error', stderr: `${VANISHED}find: '/kw-state': Permission denied\n`, rows: ["deleting session state files older than 14 days failed: exited 1: find: '/kw-state': Permission denied; they stay until the next session start"] },
+])('session start runs the state retention once from /: $name', async ({ stderr, rows }) => {
   const h = new Harness({}, { PLUGIN_LOG_DIR: 'logs', CACHE_LIVE_CONTROL_KEEPWARM_STATE_DIR: '/kw-state' });
   const runs: { argv: string[]; cwd?: string }[] = [];
   const run = h.engine.process.run.bind(h.engine.process);
   (h.engine.process as any).run = async (argv: string[], init?: { cwd?: string }) => {
     if (argv[3] !== 'retention') return run(argv as never, init as never);
     runs.push({ argv, ...(init?.cwd === undefined ? {} : { cwd: init.cwd }) });
-    return { exitCode: 1, stdout: '', stderr: 'find: permission denied\n' };
+    return { exitCode: 1, stdout: '', stderr };
   };
   await h.start(); await h.settle();
   expect(runs).toEqual([{ argv: stateRetentionArgv('/kw-state', h.id), cwd: '/' }]);
-  expect(h.writes.map((w) => JSON.parse(w)).filter((r) => r.event === 'retention-failed').map((r) => [r.level, r.msg])).toEqual([
-    ['warning', 'deleting session state files older than 14 days failed: exited 1: find: permission denied; they stay until the next session start'],
-  ]);
+  expect(h.writes.map((w) => JSON.parse(w)).filter((r) => r.event === 'retention-failed').map((r) => [r.level, r.msg])).toEqual(rows.map((msg) => ['warning', msg]));
 });
