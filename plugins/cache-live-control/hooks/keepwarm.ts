@@ -8,7 +8,7 @@ import { decideWarm, reseedSkip, type Decision, type ReasonCode } from '../src/k
 import { parseControl, effectiveEnabled } from '../src/keepwarm/control';
 import { pickRestore, restoredObserved, snapshotSession, sessionKey, sessionPrefix, staleKeys, supersededBy, type Anchor } from '../src/keepwarm/resume';
 import { metaRow, rowLevel, type LogRow } from '../src/keepwarm/log';
-import { STATE_RETENTION_DAYS, stateRetentionArgv } from '../src/keepwarm/retention';
+import { retentionFailure, STATE_RETENTION_DAYS, stateRetentionArgv } from '../src/keepwarm/retention';
 import { untilAborted } from '../src/abort';
 import { pluginLogIo } from './cache-live-control';
 import { PluginLogQueue, endFlush, levelRow, pluginLogDir, type PluginLogLevel } from '../src/plugin-log';
@@ -107,7 +107,7 @@ async function restore($: EngineInterface, s: State, prune: boolean) {
 /** Deletes the session state files untouched past the retention, this session's spared; unawaited, so session start never waits on it. */
 function retainStates($: EngineInterface, s: State) {
   const argv = stateRetentionArgv(s.stateDir, s.id); if (!argv) return;
-  void $.process.run(argv, { cwd: '/', timeoutMs: 10_000 }).then((out) => { if (out.exitCode !== 0) throw new Error(`exited ${out.exitCode}: ${out.stderr.trim()}`); })
+  void $.process.run(argv, { cwd: '/', timeoutMs: 10_000 }).then((out) => { const failure = retentionFailure(out); if (failure !== undefined) throw new Error(failure); })
     .catch((error: unknown) => plog($, s, 'warning', 'retention-failed', `deleting session state files older than ${STATE_RETENTION_DAYS} days failed: ${error instanceof Error ? error.message : String(error)}; they stay until the next session start`, 'hooks/keepwarm.ts#retainStates'));
 }
 function queueLog($: EngineInterface, s: State, event: string, standing = true) { try { log($, s, event, s.reason, undefined, s.episode, undefined, undefined, standing); } catch (error) { $.ui.toast(`keep-warm · logging failed (${String(error)})`); } }
