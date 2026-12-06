@@ -2,6 +2,12 @@
 
 Every release of cache-live-control. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `cache-live-control--v<version>`, with a GitHub release carrying the section below.
 
+## [0.11.4] — 2026-12-06
+
+### Fixed
+
+- Every plugin log row carries the plugin's version: level rows put `version` right after `plugin`, domain JSON logs right after `ts`, and `unknown` stands in when the version cannot be known.
+
 ## [0.11.3] — 2026-12-04
 
 ### Fixed
