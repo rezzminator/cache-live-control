@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, expect, test, vi } from 'vitest';
 
+import { VERSION } from '../plugins/cache-live-control/src/version.ts';
 const exec = promisify(execFile);
 async function contents(path: string) {
   try { return await readFile(path, 'utf8'); }
@@ -138,9 +139,9 @@ test('real adapter writes forced error and resume warning under configured root 
     await a.end();
     const read = async (file: string) => (await contents(join(dir, file))).split('\n').filter(Boolean).map((s) => JSON.parse(s));
     const errors = await read('errors.jsonl'); expect(errors).toHaveLength(1);
-    expect(errors[0]).toMatchObject({ plugin: fields.plugin, level: 'error', event: 'ttl-change-failed', where: fields.where, session: 'log-session', detail: { error: 'TTL write refused' } });
+    expect(errors[0]).toMatchObject({ plugin: fields.plugin, version: VERSION, level: 'error', event: 'ttl-change-failed', where: fields.where, session: 'log-session', detail: { error: 'TTL write refused' } });
     const warnings = await read('warnings.jsonl'); expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatchObject({ plugin: fields.plugin, level: 'warning', event: 'resume-check-failed', where: 'hooks/cache-live-control.ts#checkSend', detail: { error: 'agent list refused' } });
+    expect(warnings[0]).toMatchObject({ plugin: fields.plugin, version: VERSION, level: 'warning', event: 'resume-check-failed', where: 'hooks/cache-live-control.ts#checkSend', detail: { error: 'agent list refused' } });
     for (const row of [...errors, ...warnings]) expect(Buffer.byteLength(JSON.stringify(row) + '\n')).toBeLessThanOrEqual(4096);
   }
 });

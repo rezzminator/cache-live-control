@@ -25,7 +25,7 @@ export function world(on: On, initial: Record<string, string> = {}) {
   env.set('HOME', initial.HOME ?? '/hook-test/home');
   on('session.id', async () => ({ value: 'variant-session' }));
   on('process.run', async (_$, e) => {
-    for (let i = 9; i < e.argv.length; i += 2) pluginLogRows.push({ path: `${e.argv[4]}/${e.argv[i]}`, row: e.argv[i + 1]! });
+    for (let i = 10; i < e.argv.length; i += 2) pluginLogRows.push({ path: `${e.argv[4]}/${e.argv[i]}`, row: e.argv[i + 1]! });
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } };
   });
   /** The clock moves only when the test moves it; `fails` makes a read of it throw; `during` runs once inside the next read. */

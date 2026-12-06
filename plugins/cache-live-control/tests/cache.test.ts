@@ -29,7 +29,7 @@ function world(on: On, initial: Record<string, string> = {}) {
   on('process.run', async (_$, e) => {
     if (process.delayMs) await clock.sleep(process.delayMs);
     if (process.fails) throw new Error('append refused');
-    for (let i = 9; i < e.argv.length; i += 2) {
+    for (let i = 10; i < e.argv.length; i += 2) {
       const path = `${e.argv[4]}/${e.argv[i]}`;
       files.set(path, [...(files.get(path) ?? []), e.argv[i + 1]!]);
     }

@@ -68,7 +68,7 @@ behavioural spec.
 - `$` is passed only to functions declared at the top level of a hooks file (`plugins/cache-live-control/hooks/plugin.ts`, `plugins/cache-live-control/hooks/cache-live-control.ts`, `plugins/cache-live-control/hooks/keepwarm.ts`) and always spelled `$.noun.event(...)`, and `$.env` names are string literals: Claude Code checks this statically and otherwise loads the module with zero hooks. `npm run validate:plugin` catches it.
 - Keep-warm's one glossary in code, tests and docs: wait, waiting item, episode, poke, request, epoch, send anchor, poke limit; no "ping", "keepalive" or "job".
 - A claim about Claude Code's behaviour in the README, the precedence table and keep-warm's measurements included, states what was measured; a claim not re-measured on a new Claude Code release is labelled so.
-- A version bump moves `plugins/cache-live-control/.claude-plugin/plugin.json`, `package.json` and the README badge together; installed copies update only on a new version.
+- A version bump moves `plugins/cache-live-control/.claude-plugin/plugin.json`, `package.json`, `plugins/cache-live-control/src/version.ts` and the README badge together; installed copies update only on a new version.
 - Public repo: no machine-absolute paths, personal data or private project names in a tracked file; `npm run check:structure` scans for them.
 
 ## Branches and releases

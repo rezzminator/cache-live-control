@@ -62,7 +62,7 @@ export class Harness {
   async pluginLog(argv: string[]) {
     if (this.writeError) throw this.writeError;
     if (this.writeImpl) await this.writeImpl();
-    for (let i = 9; i < argv.length; i += 2) { this.paths.push(`${argv[4]}/${argv[i]}`); this.writes.push(argv[i + 1]!); }
+    for (let i = 10; i < argv.length; i += 2) { this.paths.push(`${argv[4]}/${argv[i]}`); this.writes.push(argv[i + 1]!); }
     if (!this.realRun) return { exitCode: 0, stdout: '', stderr: '' };
     const done = spawnSync(argv[0]!, argv.slice(1), { encoding: 'utf8' });
     return { exitCode: done.status ?? 1, stdout: done.stdout, stderr: done.stderr };
