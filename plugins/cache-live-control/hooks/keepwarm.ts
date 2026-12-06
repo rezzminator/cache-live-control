@@ -11,6 +11,7 @@ import { metaRow, rowLevel, type LogRow } from '../src/keepwarm/log';
 import { retentionFailure, STATE_RETENTION_DAYS, stateRetentionArgv } from '../src/keepwarm/retention';
 import { untilAborted } from '../src/abort';
 import { pluginLogIo } from './cache-live-control';
+import { VERSION } from '../src/version';
 import { PluginLogQueue, endFlush, levelRow, pluginLogDir, type PluginLogLevel } from '../src/plugin-log';
 import { compactFacts, compactOutcome, compactReset } from '../src/keepwarm/compact';
 import { pokeKey, pokesFor, pokeSent, type PokeCount } from '../src/keepwarm/pokes';
@@ -81,7 +82,7 @@ function log($: EngineInterface, s: State, event: string, reason = s.reason, usa
  * warning or info row never is. */
 function plog($: EngineInterface, s: State, level: PluginLogLevel, event: string, msg: string, where: string, detail: Record<string, unknown> = {}, show = level === 'error') {
   if (show) $.ui.toast(`keep-warm · ${msg}`);
-  s.plog.add(levelRow({ plugin: 'keep-warm', level, event: event.toLowerCase(), msg, where, ...(s.id ? { session: s.id } : {}), detail }, Date.now()));
+  s.plog.add(levelRow({ plugin: 'keep-warm', version: VERSION, level, event: event.toLowerCase(), msg, where, ...(s.id ? { session: s.id } : {}), detail }, Date.now()));
   void flushLog($, s);
 }
 /** Writes the queued rows; only session end awaits it, bounded. */
@@ -299,13 +300,13 @@ async function toggle($: EngineInterface, s: State, on: boolean) {
 type HookArgs<E extends EventName> = Parameters<Hook<E>>;
 
 export function keepwarmState(options: PluginOptions): State {
-  const s: State = { stateDir: '', stateWrites: Promise.resolve(), stateLast: '', charges: new Map(), subagents: new Map(), options: resolveKeepwarmOptions(options, {}), config: options, ttlEnv: {}, ttl: { ttl: '5m', source: 'assumed' }, observed: null, anchor: null, override: null, busy: false, epoch: 0, inFlight: false, pokes: null, episode: null, closing: null, seen: new Map(), monitors: new Set(), reason: 'idle', now: 0, nextAt: 0, id: '', session: emptySessionLedger(), lastOutcome: null, plog: new PluginLogQueue(undefined, 'keep-warm'), stores: Promise.resolve(), instance: crypto.randomUUID(), startedAt: 0 };
+  const s: State = { stateDir: '', stateWrites: Promise.resolve(), stateLast: '', charges: new Map(), subagents: new Map(), options: resolveKeepwarmOptions(options, {}), config: options, ttlEnv: {}, ttl: { ttl: '5m', source: 'assumed' }, observed: null, anchor: null, override: null, busy: false, epoch: 0, inFlight: false, pokes: null, episode: null, closing: null, seen: new Map(), monitors: new Set(), reason: 'idle', now: 0, nextAt: 0, id: '', session: emptySessionLedger(), lastOutcome: null, plog: new PluginLogQueue(undefined, 'keep-warm', VERSION), stores: Promise.resolve(), instance: crypto.randomUUID(), startedAt: 0 };
   return s;
 }
 
 export async function keepwarmSessionStart($: EngineInterface, e: HookArgs<'session.start'>[1], next: HookArgs<'session.start'>[2], s: State) {
   departSubs(s); endSubs(s); cancel($, s, 'idle'); s.poke = undefined; s.inFlight = false; s.override = null; s.anchor = null; s.observed = null; s.busy = false; s.closing = null; s.seen.clear(); s.monitors.clear(); s.session = emptySessionLedger(); s.lastOutcome = null; s.logError = undefined; s.skippedWritten = false; s.claimedAt = undefined;
-  s.options = resolveKeepwarmOptions(s.config, await readOptionEnv($)); const logDir = pluginLogDir(await $.env.get('PLUGIN_LOG_DIR'), await $.env.get('HOME'), 'cache-live-control'); s.plog = new PluginLogQueue(logDir, 'keep-warm'); s.logOff = logDir === undefined; s.ttlEnv = await readTtlEnv($); s.ttl = resolveTtl(s.ttlEnv, null); s.id = await $.session.id(); s.now = await $.clock.now(); s.startedAt = s.now;
+  s.options = resolveKeepwarmOptions(s.config, await readOptionEnv($)); const logDir = pluginLogDir(await $.env.get('PLUGIN_LOG_DIR'), await $.env.get('HOME'), 'cache-live-control'); s.plog = new PluginLogQueue(logDir, 'keep-warm', VERSION); s.logOff = logDir === undefined; s.ttlEnv = await readTtlEnv($); s.ttl = resolveTtl(s.ttlEnv, null); s.id = await $.session.id(); s.now = await $.clock.now(); s.startedAt = s.now;
   const state = stateDirectory({ CACHE_LIVE_CONTROL_KEEPWARM_STATE_DIR: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM_STATE_DIR'), XDG_STATE_HOME: await $.env.get('XDG_STATE_HOME'), HOME: await $.env.get('HOME') }); s.stateDir = state.dir; s.stateWarning = state.warning; s.stateLast = '';
   $.command.register({ name: 'keepwarm', description: 'Control warming — /keepwarm [on|off|status] for this chat only; no argument shows state and spend.', argumentHint: '[on|off|status]', immediate: true });
   await restore($, s, true); retainStates($, s);

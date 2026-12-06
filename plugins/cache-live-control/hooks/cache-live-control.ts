@@ -15,6 +15,7 @@ import { formatState, formatStatus, type EnvSnapshot, type Ours, type Via } from
 import { isMarked, summariesStatus, withMark } from '../src/summaries';
 import { type Change, type Party, type Ttl } from '../src/ttl';
 import { untilAborted } from '../src/abort';
+import { VERSION } from '../src/version';
 import { endFlush, levelRow, onScreen, pluginLogDir, PluginLogQueue, type FlushResult, type PluginLogIo, type PluginLogLevel } from '../src/plugin-log';
 import { recordedTtl, warmChanges, warmNote, type Records } from '../src/warmth';
 
@@ -127,7 +128,7 @@ async function queuePluginLog(st: State, $: EngineInterface, level: PluginLogLev
     try { session = await $.session.id(); }
     catch (error) { pluginLogNotice($, `plugin log session id unreadable: ${message(error)}`); }
     st.pluginLog = {
-      queue: new PluginLogQueue(pluginLogDir(root, home, 'cache-live-control'), 'cache-live-control'),
+      queue: new PluginLogQueue(pluginLogDir(root, home, 'cache-live-control'), 'cache-live-control', VERSION),
       ...(session === undefined ? {} : { session }),
     };
   }
@@ -135,7 +136,7 @@ async function queuePluginLog(st: State, $: EngineInterface, level: PluginLogLev
   try { now = await $.clock.now(); }
   catch (error) { now = Date.now(); pluginLogNotice($, `plugin log clock unreadable, using wall clock: ${message(error)}`); }
   const log = st.pluginLog;
-  log.queue.add(levelRow({ plugin: 'cache-live-control', level, event, msg, where: `hooks/cache-live-control.ts#${where}`, ...(log.session === undefined ? {} : { session: log.session }), ...(detail === undefined ? {} : { detail }) }, now));
+  log.queue.add(levelRow({ plugin: 'cache-live-control', version: VERSION, level, event, msg, where: `hooks/cache-live-control.ts#${where}`, ...(log.session === undefined ? {} : { session: log.session }), ...(detail === undefined ? {} : { detail }) }, now));
   st.logFailed = false;
   void flushQueue($, log.queue);
 }

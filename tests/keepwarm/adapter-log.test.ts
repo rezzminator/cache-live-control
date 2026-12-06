@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Harness } from './stand-in.ts';
 
-const KEYS = ['ts', 'plugin', 'level', 'event', 'msg', 'where', 'session', 'detail'];
+import { VERSION } from '../../plugins/cache-live-control/src/version.ts';
+const KEYS = ['ts', 'plugin', 'version', 'level', 'event', 'msg', 'where', 'session', 'detail'];
 let root = '';
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'kw-log-')); });
 afterEach(() => { rmSync(root, { recursive: true, force: true }); });
@@ -22,7 +23,7 @@ test('PLUGIN_LOG_DIR wins over the plugin\'s own location variable and carries t
   expect(mode(dir)).toBe(0o700); expect(mode(join(dir, 'info.jsonl'))).toBe(0o600);
   const rows = read(dir, 'info.jsonl');
   expect(rows.some(r => r.event === 'poke')).toBe(true);
-  for (const row of rows) { expect(Object.keys(row)).toEqual(KEYS); expect(row).toMatchObject({ plugin: 'keep-warm', level: 'info', session: 'session-1' }); }
+  for (const row of rows) { expect(Object.keys(row)).toEqual(KEYS); expect(row).toMatchObject({ plugin: 'keep-warm', version: VERSION, level: 'info', session: 'session-1' }); }
   for (const line of text.split('\n').filter(Boolean)) expect(Buffer.byteLength(line + '\n')).toBeLessThanOrEqual(4096);
 });
 
@@ -38,7 +39,7 @@ test('a failed poke is an error row in errors.jsonl', async () => {
   h.submitImpl = async () => { throw new Error('submit down'); };
   await h.arm(); await h.advance(240000);
   const rows = read(join(base, 'cache-live-control'), 'errors.jsonl');
-  expect(rows.length).toBeGreaterThan(0); expect(rows[0]).toMatchObject({ level: 'error', plugin: 'keep-warm' }); expect(Object.keys(rows[0])).toEqual(KEYS);
+  expect(rows.length).toBeGreaterThan(0); expect(rows[0]).toMatchObject({ level: 'error', plugin: 'keep-warm', version: VERSION }); expect(Object.keys(rows[0])).toEqual(KEYS);
 });
 
 test('a level file past 20 MiB moves to .1 and a log-capped row goes to warnings.jsonl', async () => {
@@ -46,7 +47,7 @@ test('a level file past 20 MiB moves to .1 and a log-capped row goes to warnings
   mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'info.jsonl'), ''); truncateSync(join(dir, 'info.jsonl'), 20971521);
   await run({ PLUGIN_LOG_DIR: base });
   expect(statSync(join(dir, 'info.jsonl.1')).size).toBe(20971521); expect(statSync(join(dir, 'info.jsonl')).size).toBeLessThan(20971521);
-  expect(read(dir, 'warnings.jsonl')[0]).toMatchObject({ event: 'log-capped', level: 'warning', plugin: 'keep-warm' });
+  expect(read(dir, 'warnings.jsonl')[0]).toMatchObject({ event: 'log-capped', level: 'warning', plugin: 'keep-warm', version: VERSION });
 });
 
 test('an unwritable log shows one line per failing streak and never a non-error row', async () => {
