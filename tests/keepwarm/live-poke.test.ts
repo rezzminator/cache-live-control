@@ -54,7 +54,7 @@ test('a launch prompt that names the poke is the chat\'s own prompt, never a pok
   const result = checkPair(input);
   expect(result.status, result.stdout).toBe(0);
 });
-test.each([['If you will still be waiting at the next poke, call forward_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.', 0], ['If you will still be waiting, compact.', 2]] as const)('a main poke carrying the line %j between its stale and reply lines exits %s', (line, status) => {
+test.each([['If you will still be waiting at the next poke, call handoff_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.', 0], ['If you will still be waiting, compact.', 2]] as const)('a main poke carrying the line %j between its stale and reply lines exits %s', (line, status) => {
   const input: any = JSON.parse(JSON.stringify(pair()).replaceAll(stale, stale + '\\n' + line));
   const result = checkPair(input);
   expect(result.status, result.stdout).toBe(status);

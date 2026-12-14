@@ -14,7 +14,7 @@ function register(on: On, options: PluginOptions) {
   on('session.end', ($, e, next) => keepwarmSessionEnd($, e, next, s));
   on('turn.step', async function* ($, e, next) { return yield* keepwarmTurnStep($, e, next, s); });
 }
-export const pokeText = (n: string, bullets: string, compact = false) => `Keep-warm poke ${n}: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n${bullets}\nIf any of these is stale or was started by accident, stop it now.\n${compact ? 'If you will still be waiting at the next poke, call forward_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.\n' : ''}Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.`;
+export const pokeText = (n: string, bullets: string, compact = false) => `Keep-warm poke ${n}: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n${bullets}\nIf any of these is stale or was started by accident, stop it now.\n${compact ? 'If you will still be waiting at the next poke, call handoff_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.\n' : ''}Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.`;
 export class Harness {
   debug: string[] = []; now = 1792247410124; status: string | undefined; statuses: (string | undefined)[] = []; toasts: string[] = [];
   handlers = new Map<string, { matcher: Record<string, unknown>; fn: Function }[]>();
@@ -106,7 +106,7 @@ export class Harness {
     const text = this.submits.at(-1)!.text, turnId = 'poke-' + this.submits.length;
     if (hook) await this.emit('prompt.submit', { text, origin: { kind: 'plugin', name: 'cache-live-control' } });
     await this.emit('turn.start', { turnId, text });
-    // A compaction may set Claude Code's TTL variables inside the turn, as forward-compaction's 1h compaction does.
+    // A compaction may set Claude Code's TTL variables inside the turn, as handoff-compaction's 1h compaction does.
     if (compact) { Object.assign(this.env, compactEnv); await this.emit('session.compact', { trigger: compact, messages: [] }); }
     await this.step(usage ?? this.pokeUsage, undefined, turnId);
     const complete = () => this.emit('turn.complete', { turnId, reason, durationMs: 100, ...(usage ? { usage } : {}), answer: 'waiting' });

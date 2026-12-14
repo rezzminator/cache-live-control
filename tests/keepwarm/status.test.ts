@@ -44,12 +44,12 @@ test('the poke lists several items, one bullet each, with the Monitor kind spell
 });
 test('the poke asks for a 1h compaction between the stale line and the reply line when it may', () => {
   expect(call(() => pokeMessage({ n: 1, max: 4, now: 240000, compact: true, items: [{ id: 'a1', kind: 'agent', label: 'Audit', firstSeenAt: 0 }] })))
-    .toBe(head + '- agent `a1`: Audit, pending 4m' + tail.replace('now.\n', 'now.\nIf you will still be waiting at the next poke, call forward_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.\n'));
+    .toBe(head + '- agent `a1`: Audit, pending 4m' + tail.replace('now.\n', 'now.\nIf you will still be waiting at the next poke, call handoff_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.\n'));
 });
 test.each([
   [['Read', POKE_COMPACT_TOOL], '5m', 'assumed', true], [[POKE_COMPACT_TOOL], '1h', 'env', false], [[POKE_COMPACT_TOOL], '5m', 'force-5m', false],
-  [['Read', 'mcp__forward-compaction__other'], '5m', 'assumed', false], [[], '5m', 'assumed', false], [null, '5m', 'assumed', false],
-  [['mcp__forward-compaction__forward_compaction_x'], '5m', 'assumed', false],
+  [['Read', 'mcp__handoff-compaction__other'], '5m', 'assumed', false], [[], '5m', 'assumed', false], [null, '5m', 'assumed', false],
+  [['mcp__handoff-compaction__handoff_compaction_x'], '5m', 'assumed', false],
 ] as const)('a poke with tools %j and a %s main cache from %s offers the compaction: %s', (tools, ttl, source, offered) => {
   expect(call(() => pokeCompact({ tools, ttl: { ttl, source } }))).toBe(offered);
 });
