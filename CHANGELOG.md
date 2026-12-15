@@ -2,6 +2,16 @@
 
 Every release of cache-live-control. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `cache-live-control--v<version>`, with a GitHub release carrying the section below.
 
+## [0.11.5] — 2026-12-15
+
+### Changed
+
+- The plugin follows the forward-compaction plugin's rename to handoff-compaction: tool and server names in its notices and docs.
+
+### Fixed
+
+- The 1h note tells the model to own the work and wait on a background shell, and to use one sub-agent only for a noisy step.
+
 ## [0.11.4] — 2026-12-06
 
 ### Fixed

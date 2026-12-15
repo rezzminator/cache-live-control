@@ -211,13 +211,13 @@ test('snapshots past the restore horizon are pruned at start; fresh ones stay, a
   expect(h.values.has('session:old:x')).toBe(false); expect(h.values.has('session:other:y')).toBe(true);
   expect(h.values.get('session:session-1:z')).toEqual({ ...fresh, sessionId: 'session-1', version: 2 }); expect(h.toasts).toEqual(['keep-warm · resume refused (invalid-record)']);
 });
-const COMPACT_TOOL = 'mcp__forward-compaction__forward_compaction';
+const COMPACT_TOOL = 'mcp__handoff-compaction__handoff_compaction';
 test.each([
   ['listed on a 5m cache', [COMPACT_TOOL], {}, 240000, '4m', true],
   ['not listed', ['Read'], {}, 240000, '4m', false],
   ['listed on a 1h cache', ['Read', COMPACT_TOOL], { CLAUDE_CODE_PROMPT_CACHE_TTL: '1h' }, 2880000, '48m', false],
   ['listed on a cache FORCE_PROMPT_CACHING_5M pins to 5m', [COMPACT_TOOL], { FORCE_PROMPT_CACHING_5M: '1' }, 240000, '4m', false],
-] as const)('the main poke asks for a 1h compaction only when forward-compaction is %s', async (_, tools, env, due, pending, compact) => {
+] as const)('the main poke asks for a 1h compaction only when handoff-compaction is %s', async (_, tools, env, due, pending, compact) => {
   const h = new Harness({}, { PLUGIN_LOG_DIR: 'logs', ...env }); h.tools = [...tools]; await h.arm(); await h.advance(due);
   expect(h.submits).toEqual([{ text: poke('1/4', `- agent \`a\`: Audit sk-test-123, pending ${pending}`, compact) }]);
 });

@@ -124,8 +124,8 @@ def reply_text(record):
 
 POKE = 'Keep-warm poke '
 POKE_STALE = 'If any of these is stale or was started by accident, stop it now.'
-# The main chat's poke carries this line between the two when forward-compaction is installed and the cache is not 1h already.
-POKE_COMPACT = 'If you will still be waiting at the next poke, call forward_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.'
+# The main chat's poke carries this line between the two when handoff-compaction is installed and the cache is not 1h already.
+POKE_COMPACT = 'If you will still be waiting at the next poke, call handoff_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.'
 POKE_FOOTER = 'Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.'
 # A poke opens with its header on a line of its own; a prompt that only names the header (the lane's launch) is never a poke.
 POKE_HEAD = re.compile(r'^Keep-warm poke \d+/\d+: ', re.M)

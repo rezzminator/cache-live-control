@@ -102,10 +102,10 @@ def start_chat(socket, cwd, prompt, env, claude='claude', settings='{}'):
                 str(prompt), claude, settings], env=env)
 
 def lane_settings(seat):
-    """The lane chat's --settings: every forward-compaction plugin the seat enables, off. The main poke asks a chat
+    """The lane chat's --settings: every handoff-compaction plugin the seat enables, off. The main poke asks a chat
     with that plugin's tool to compact, and a lane chat that compacts is void."""
     return json.dumps({'enabledPlugins': {key: False for key, on in (seat.get('enabledPlugins') or {}).items()
-                                          if on and key.startswith('forward-compaction@')}})
+                                          if on and key.startswith('handoff-compaction@')}})
 
 def trust_dialog(screen):
     # Claude Code's folder-trust dialog: its confirm row with a cancel row; a prompt quoting one phrase is not it.
