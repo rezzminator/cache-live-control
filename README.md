@@ -78,7 +78,7 @@ Optional: to send no anonymous install count, set `CACHE_LIVE_CONTROL_INSTALL_PI
 
 > **Early access.** This plugin is built on Claude Code's function hooks,
 > an early-access surface that may change between releases. It is tested on
-> Claude Code 2.1.316, the version CI pins: `CLAUDE_CODE_VERSION` in
+> Claude Code 2.1.340, the version CI pins: `CLAUDE_CODE_VERSION` in
 > [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
 
 ## 🧭 Commands
