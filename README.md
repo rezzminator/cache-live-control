@@ -5,7 +5,7 @@
 **Change the prompt-cache TTL of one Claude Code chat, instantly, with no model turn: `/cache 5m`, `/cache main 1h`, `/cache 1h agents`, words in any order, for the main chat, its sub-agents or both, with a one-line warning when a switch touches a warm cache.**
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757)](https://docs.claude.com/en/docs/claude-code/plugins)
-[![Version](https://img.shields.io/badge/version-0.11.5-blue)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.11.6-blue)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 [![Tests](https://img.shields.io/badge/tests-827%20passing-brightgreen)](#development)
 [![Built with Professor](https://img.shields.io/badge/built%20with-Professor-8A2BE2)](https://github.com/rezzminator/professor)
@@ -78,7 +78,7 @@ Optional: to send no anonymous install count, set `CACHE_LIVE_CONTROL_INSTALL_PI
 
 > **Early access.** This plugin is built on Claude Code's function hooks,
 > an early-access surface that may change between releases. It is tested on
-> Claude Code 2.1.316, the version CI pins: `CLAUDE_CODE_VERSION` in
+> Claude Code 2.1.340, the version CI pins: `CLAUDE_CODE_VERSION` in
 > [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
 
 ## 🧭 Commands

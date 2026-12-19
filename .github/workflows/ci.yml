@@ -19,7 +19,7 @@ permissions:
 env:
   # The pinned tools, one place both check legs and the release job read: the
   # Claude Code `claude plugin validate` runs on, and the Node major.
-  CLAUDE_CODE_VERSION: "2.1.316"
+  CLAUDE_CODE_VERSION: "2.1.340"
   NODE_VERSION: "22"
 
 jobs:

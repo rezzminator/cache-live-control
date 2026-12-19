@@ -185,6 +185,43 @@ describe('TTL notice', () => {
   });
 });
 
+describe('TTL notice on a queued prompt', () => {
+  const NOW = 1_000_000_000_000;
+  const TRANSCRIPT = '/tmp/demo-home/transcript.jsonl';
+  const queue = (operation: string, at: number, content: string) => JSON.stringify({ type: 'queue-operation', operation, timestamp: new Date(at).toISOString(), content });
+  const noted = (context: readonly string[] | undefined) => (context ?? []).filter((line) => line.startsWith('Prompt cache:')).map((line) => line.match(/lives (\d+ \w+)/)![1]);
+
+  test('a note that rode on a prompt pulled back before delivery is carried again; one that rode on a delivered prompt is not', async ($, on) => {
+    world(on, { [MAIN]: '1h', CACHE_LIVE_CONTROL_TTL_NOTICE: '1' });
+    let transcript = '';
+    // @ts-ignore the bundled types (2.1.302) lack `session.info`: see the shortcut in hooks/cache-live-control.ts
+    on('session.info', async () => ({ value: { transcriptPath: TRANSCRIPT } }) as never);
+    on('fs.stat', async () => ({ value: { size: transcript.length } }) as never);
+    on('fs.read', async (_$, e) => {
+      const { path, offset = 0, length = transcript.length } = e as { path: string; offset?: number; length?: number };
+      return { value: path === TRANSCRIPT ? transcript.slice(offset, offset + length) : '' } as never;
+    });
+    const contexts: (readonly string[] | undefined)[] = [];
+    on('prompt.submit', async (_$, e) => {
+      contexts.push(e.context);
+      return { text: e.text, context: e.context };
+    });
+    await $.session.start(START);
+    await $.prompt.submit(prompt('one'));
+    await $.command.run(run('main 5m'));
+    // typed over a running turn, then pulled back: the 5m note never reached the model
+    await $.prompt.submit({ ...prompt('two'), turnId: 't1' });
+    transcript = [queue('enqueue', NOW + 500, 'two'), queue('popAll', NOW + 2000, 'two')].join('\n');
+    await $.prompt.submit(prompt('two again'));
+    await $.command.run(run('main 1h'));
+    // typed over a running turn and delivered inside it: the 1h note reached the model
+    await $.prompt.submit({ ...prompt('three'), turnId: 't2' });
+    transcript = [queue('enqueue', NOW + 500, 'three'), queue('remove', NOW + 900, 'three')].join('\n');
+    await $.prompt.submit(prompt('four'));
+    expect(contexts.map(noted)).toEqual([['1 hour'], ['5 minutes'], ['5 minutes'], ['1 hour'], []]);
+  });
+});
+
 describe('ENABLE_PROMPT_CACHING_1H at launch', () => {
   // Claude Code reads it for the main chat AND every sub-agent; the plugin
   // keeps its 1h for the main chat only, so sub-agents default to 5m.

@@ -2,6 +2,12 @@
 
 Every release of cache-live-control. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `cache-live-control--v<version>`, with a GitHub release carrying the section below.
 
+## [0.11.6] — 2026-12-19
+
+### Fixed
+
+- A prompt the user typed while the chat was busy and then pulled back no longer spends the one-time TTL notice: the notice waits until the transcript shows the prompt delivered.
+
 ## [0.11.5] — 2026-12-15
 
 ### Changed
