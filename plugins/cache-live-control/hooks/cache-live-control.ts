@@ -16,6 +16,7 @@ import { isMarked, summariesStatus, withMark } from '../src/summaries';
 import { type Change, type Party, type Ttl } from '../src/ttl';
 import { untilAborted } from '../src/abort';
 import { VERSION } from '../src/version';
+import { queueFate } from '../src/withdrawn';
 import { endFlush, levelRow, onScreen, pluginLogDir, PluginLogQueue, type FlushResult, type PluginLogIo, type PluginLogLevel } from '../src/plugin-log';
 import { recordedTtl, warmChanges, warmNote, type Records } from '../src/warmth';
 
@@ -70,6 +71,12 @@ type State = {
    * absent when its context holds none: never told, compacted or cleared.
    */
   noticed?: Ttl;
+  /**
+   * The notice a prompt typed over a running turn carries: it is queued, so it
+   * counts as told (`noticed`) only once the transcript shows the prompt was not
+   * pulled back before delivery. `text` and `at` (ms) find the prompt's queue records.
+   */
+  noticePending?: { ttl: Ttl; text: string; at: number };
   /** The auto-raise (option raiseAfterExpiries): its count, lock and whether it fired. */
   raise: RaiseState;
   /** Every sub-agent's latest request, context, name and parent, for the resume guard. */
@@ -704,6 +711,31 @@ export async function* cacheTurnStep($: EngineInterface, e: HookArgs<'turn.step'
   if (context !== undefined) st.agents = noteUsage(st.agents, e.agentId, context);
   return result;
 }
+// The last bytes of the transcript hold the queue records of a prompt just typed; one read is at most 2 MiB.
+const TRANSCRIPT_TAIL = 1 << 21;
+
+// A note that rode on a queued prompt counts as told unless the user pulled that prompt back before it was delivered:
+// a withdrawn prompt never reached the model, so the next prompt carries the note again. A transcript that cannot be
+// read leaves the note told, as before.
+async function settleNotice(st: State, $: EngineInterface): Promise<void> {
+  const pending = st.noticePending;
+  if (pending === undefined) return;
+  delete st.noticePending;
+  let withdrawn = false;
+  try {
+    // shortcut: the bundled types (2.1.302) predate `$.session.info` and the ranged `$.fs.read`, which Claude Code's own validator knows, so ts-ignore, not ts-expect-error; refresh types/claude-code.d.ts, then drop both.
+    // @ts-ignore `info` is missing from the bundled types
+    const { transcriptPath }: { transcriptPath: string } = await $.session.info();
+    const { size } = await $.fs.stat(transcriptPath);
+    const offset = Math.max(0, size - TRANSCRIPT_TAIL);
+    // @ts-ignore the bundled types give `read` no byte range
+    const tail: string = await $.fs.read(transcriptPath, { offset, length: size - offset });
+    withdrawn = queueFate(tail, pending.text, pending.at) === 'withdrawn';
+  } catch (error) {
+    fault(st, $, 'warning', 'queue-unread', 'prompt.submit', error, `cache-live-control: reading the transcript for a withdrawn prompt failed, the TTL notice counts as told: ${message(error)}`, true);
+  }
+  if (!withdrawn) st.noticed = pending.ttl;
+}
 // A prompt that wakes an idle session (any origin: typed, a background
 // task's return, a scheduled trigger) is weighed for the auto-raise first, so
 // the variable is final before the note below names it and before the
@@ -714,6 +746,7 @@ export async function* cacheTurnStep($: EngineInterface, e: HookArgs<'turn.step'
 // prompt goes through agent.spawn, and the input carries no agentId.
 export async function cachePromptSubmit($: EngineInterface, e: HookArgs<'prompt.submit'>[1], next: HookArgs<'prompt.submit'>[2], st: State) {
   await ready(st, $);
+  await settleNotice(st, $);
   let stamp: State['submitted'];
   if (e.turnId === undefined && (await weighWake(st, $))) {
     stamp = { at: st.records.main?.at };
@@ -730,7 +763,10 @@ export async function cachePromptSubmit($: EngineInterface, e: HookArgs<'prompt.
   if (n === st.noticed) n = null;
   const result = await next(n === null ? e : { ...e, context: [...(e.context ?? []), noticeText(n)] });
   if (result.drop === undefined) {
-    if (n !== null) st.noticed = n;
+    if (n !== null) {
+      if (e.turnId === undefined) st.noticed = n;
+      else st.noticePending = { ttl: n, text: e.text, at: await $.clock.now() };
+    }
   } else if (stamp !== undefined && st.submitted === stamp) {
     // The prompt did not enter, so it starts no turn: its verdict spares none.
     delete st.submitted;
@@ -744,6 +780,7 @@ export async function cacheSessionCompact($: EngineInterface, e: HookArgs<'sessi
   const result = await next(e);
   if (forgetsNotice(e, result)) {
     delete st.noticed;
+    delete st.noticePending;
     // A precompute installs nothing: the prefix, and its expiry, stand.
     if (e.trigger !== 'precompute') await restartRaise(st, $, onBoundary, 'compact');
   }
@@ -755,6 +792,7 @@ export async function cacheSessionCompact($: EngineInterface, e: HookArgs<'sessi
 export async function cacheSessionEnd($: EngineInterface, e: HookArgs<'session.end'>[1], next: HookArgs<'session.end'>[2], st: State) {
   await ready(st, $);
   delete st.noticed;
+  delete st.noticePending;
   await restartRaise(st, $, onSessionEnd, 'end');
   endAgents(st);
   const result = await next(e);
