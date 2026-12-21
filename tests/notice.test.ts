@@ -36,15 +36,15 @@ describe('noticeTtl', () => {
 });
 
 describe('noticeText', () => {
-  it('the 1h note keeps the work in the chat and waits on a timer', () => {
+  it('the 1h note frees waiting, on a sub-agent or a timer, and leaves placement to other instructions', () => {
     expect(noticeText('1h')).toBe(
-      "Prompt cache: this chat's cache lives 1 hour. Own the work the user gives you: do it here with your own tool calls, and wait on slow outside work (a pipeline, a deploy, an approval) with a background shell timer, never a sub-agent that polls. Spawn a sub-agent only for one noisy step whose output you do not need to read, such as a git write through gitter. Waiting is free on a 1-hour cache.",
+      "Prompt cache: this chat's cache lives 1 hour, so waiting is free: end the turn while a sub-agent runs and let its return wake you, and wait on slow outside work (a pipeline, a deploy, an approval) with a background shell timer, never a sub-agent that polls. This note is about waiting only: your other instructions decide which work goes to a sub-agent.",
     );
   });
 
-  it('the 5m note orders direct work and waits under 4 minutes', () => {
+  it('the 5m note prices a long wait at one rewrite and leaves placement to other instructions', () => {
     expect(noticeText('5m')).toBe(
-      "Prompt cache: this chat's cache lives 5 minutes. Work directly: do the task here with your own tool calls. A sub-agent run, background job or wait longer than about 4 minutes expires this chat's cache and forces a full rewrite of its context, so delegate only work that cannot fit in this chat, and keep every wait under 4 minutes.",
+      "Prompt cache: this chat's cache lives 5 minutes. A wait longer than about 4 minutes expires it, and the next request writes this chat's whole context again, once, for about the price of 12 more calls made here. Keep your own waits under 4 minutes; a sub-agent's run is worth that one rewrite. This note is about waiting only: your other instructions decide which work goes to a sub-agent.",
     );
   });
 });

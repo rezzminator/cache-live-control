@@ -222,7 +222,7 @@ ignores options under any other key.
 | --- | --- | --- | --- |
 | `mainTtl` | `CACHE_LIVE_CONTROL_MAIN_TTL` | empty | The main chat's TTL at session start: `5m`, `1h`, or empty to leave it automatic. |
 | `subagentTtl` | `CACHE_LIVE_CONTROL_SUBAGENT_TTL` | empty | The sub-agents' TTL at session start, the same way. |
-| `ttlNotice` | `CACHE_LIVE_CONTROL_TTL_NOTICE` | `false` | Tell the main chat's model which TTL it runs on, and how to delegate on it (below). |
+| `ttlNotice` | `CACHE_LIVE_CONTROL_TTL_NOTICE` | `false` | Tell the main chat's model which TTL it runs on, and how to wait on it (below). |
 | `raiseAfterExpiries` | `CACHE_LIVE_CONTROL_RAISE_AFTER_EXPIRIES` | empty (off) | A whole number of 1 or more: on a main chat at 5m, the Nth wake-up to an expired cache goes out at 1h, and main stays 1h (below). |
 | `resumeGuard` | `CACHE_LIVE_CONTROL_RESUME_GUARD` | empty (off) | `off`, `warn` or `block`: what to do with a `SendMessage` to a cold, large sub-agent ([below](#-sub-agent-cache-protection)). |
 | `resumeGuardMinTokens` | `CACHE_LIVE_CONTROL_RESUME_GUARD_MIN_TOKENS` | `60000` | The context, in tokens (`60000` or `60k`), below which a cold resume passes: it costs about what a fresh agent does. |
@@ -252,14 +252,15 @@ bad option value is ignored, and `/cache` names it.
 `ttlNotice` (opt-in, off by default) puts a short note beside the main chat's
 prompt, which the model reads and you never see: on the first prompt, and on
 the first one after the main TTL changes or the chat compacts or `/clear`s.
-Sub-agents never get it. The note is an order with a threshold:
+Sub-agents never get it. The note says how to wait, never who does the
+work: which work goes to a sub-agent is your own instructions' call.
 
-- **1h**: delegate any task past about 30 tool calls to a sub-agent and wait
-  for its return; waiting is free on a 1-hour cache, and every token the chat
-  writes costs 2× the base input price (1.25× at 5m).
-- **5m**: work directly, delegate only work that cannot fit in the chat, and
-  keep every wait under 4 minutes; a longer one expires the cache and the next
-  request writes the whole context again.
+- **1h**: waiting is free, on a running sub-agent or, for slow outside work, on
+  a background shell timer; never a sub-agent that polls.
+- **5m**: keep the chat's own waits under 4 minutes; a longer one expires the
+  cache and the next request writes the whole context again, once, for about the
+  price of 12 more calls (1.25× against 0.1× the base input price); a
+  sub-agent's run is worth it.
 
 An automatic main chat is assumed 1h, the subscription default (an API-key
 plan runs 5m); `FORCE_PROMPT_CACHING_5M` makes it 5m;
