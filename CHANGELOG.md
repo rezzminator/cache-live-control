@@ -2,6 +2,12 @@
 
 Every release of cache-live-control. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `cache-live-control--v<version>`, with a GitHub release carrying the section below.
 
+## [0.11.7] — 2026-12-22
+
+### Fixed
+
+- The cache note says how to wait, never who does the work: it no longer tells the model to do the work itself with its own tool calls, which made main chats hand-write code a project's instructions give to a sub-agent.
+
 ## [0.11.6] — 2026-12-19
 
 ### Fixed

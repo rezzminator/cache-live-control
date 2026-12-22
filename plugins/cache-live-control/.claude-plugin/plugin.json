@@ -1,6 +1,6 @@
 {
   "name": "cache-live-control",
-  "version": "0.11.6",
+  "version": "0.11.7",
   "description": "Change the prompt-cache TTL (5m, 1h or automatic) of one Claude Code chat with /cache: instantly, with no model turn, for the main chat, its sub-agents or both, and keep its background waits warm with visible keep-warm pokes.",
   "license": "MIT",
   "author": {
@@ -40,7 +40,7 @@
     "ttlNotice": {
       "type": "boolean",
       "title": "Tell the main chat its cache TTL",
-      "description": "On: the main chat's first prompt, and the first prompt after its TTL changes or the chat compacts or clears, carries a short note to the model: which TTL it runs on, and whether to delegate long work to sub-agents (1h) or keep work in the chat (5m). Sub-agents never get it.",
+      "description": "On: the main chat's first prompt, and the first prompt after its TTL changes or the chat compacts or clears, carries a short note to the model: which TTL it runs on and how to wait on it, never who does the work. Sub-agents never get it.",
       "default": false
     },
     "raiseAfterExpiries": {
