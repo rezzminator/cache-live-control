@@ -65,7 +65,7 @@ environment variables and settings read at launch.
 export CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1
 
 # 2. Install
-claude plugin marketplace add rezzminator/cache-live-control
+claude plugin marketplace add rezzminator/professor
 claude plugin install cache-live-control@professor
 ```
 
