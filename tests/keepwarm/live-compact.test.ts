@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as d:
   def poll(self):
    self.n+=1;return [{'type':'assistant','message':{'content':'WAITING'}}]+([{'isApiErrorMessage':True}] if self.n>2 else [])
  m.checker.Journal=Journal
- try: m.lane(types.SimpleNamespace(cwd=cwd,auto_effort_dir=root/'plugin',claude='claude'),root/'out','warm',release=True)
+ try: m.lane(types.SimpleNamespace(cwd=cwd,thinking_harder_dir=root/'plugin',claude='claude'),root/'out','warm',release=True)
  except (ValueError,RuntimeError) as e: print(e)
  e=json.loads((root/'out/warm/evidence.json').read_text());print(json.dumps(e.get('compactEvents')));print(e.get('offersDismissed', 0));print((root/'out/warm/release').exists(), 'releasedAt' in e)`, runner, JSON.stringify(compact), screen, admit ? '1' : '0'], { encoding: 'utf8' });
 }

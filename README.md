@@ -680,7 +680,7 @@ The budget is an admission forecast plus actual accounting, not a hard realized-
 
 ```sh
 npm run live:keepwarm -- --lane state --cwd <trusted-dir> --output <outside-repo-path> # one short chat: v1 write, then /keepwarm off
-npm run live:keepwarm -- --lane wait-return --cwd <trusted-dir> --auto-effort-dir <path> --output <outside-repo-path>   # also cap, subagent-wait, ttl-1h, collision, stale; or --all
+npm run live:keepwarm -- --lane wait-return --cwd <trusted-dir> --thinking-harder-dir <path> --output <outside-repo-path>   # also cap, subagent-wait, ttl-1h, collision, stale; or --all
 ```
 
 `--lane state` launches exactly one short real chat with prompt suggestions disabled, reads the v1 file, checks the live Claude PID, sends `/keepwarm off`, and proves an atomic v1 replacement with `enabled: false`, `source: session`, `state: off`, and `reason: off`. It uses only this plugin directory, needs no comparison plugin, and records both snapshots outside the repository. It does not run a cache experiment or another lane.

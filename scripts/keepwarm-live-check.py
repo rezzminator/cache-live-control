@@ -58,7 +58,7 @@ class Journal:
         return self.records
 
 def timestamp(record):
-    # The plugin log stamps `at`, transcripts `timestamp`, auto-effort `ts`.
+    # The plugin log stamps `at`, transcripts `timestamp`, thinking-harder `ts`.
     value = next((record[k] for k in ('at', 'timestamp', 'ts') if k in record), None)
     if isinstance(value, (int, float)):
         return value
@@ -268,7 +268,7 @@ def no_lapse(lane, window):
         raise ValueError('FAIL cache lapsed during the wait: main request gaps ' + str(gaps))
 
 def poke_windows(pokes):
-    """Each poke is a real main turn: auto-effort may step inside it."""
+    """Each poke is a real main turn: thinking-harder may step inside it."""
     return [(p['at'] - 1000, p['settledAt'] + 5000) for p in pokes]
 
 def lane_ready(lane):
@@ -295,7 +295,7 @@ def check(evidence):
         windows.append(window)
         ratios.append(ratio)
         if not isinstance(lane.get('effort'), list):
-            raise ValueError('NOT RUN: auto-effort evidence missing')
+            raise ValueError('NOT RUN: thinking-harder evidence missing')
     if ratios[0] < .9 or ratios[1] >= .9:
         raise ValueError('FAIL cache separation: ' + str(ratios))
     pokes = main_pokes(warm, windows[0])
@@ -326,7 +326,7 @@ def check_cap(lane):
     lane_ready(lane)
     window, ratio = reply_window(lane)
     if not isinstance(lane.get('effort'), list):
-        raise ValueError('NOT RUN: auto-effort evidence missing')
+        raise ValueError('NOT RUN: thinking-harder evidence missing')
     pokes = main_pokes(lane, window)
     if [(p['n'], p['max']) for p in pokes] != [(1, 2), (2, 2)]:
         raise ValueError('FAIL cap: pokes ' + str([(p['n'], p['max']) for p in pokes]) + ', expected 1/2 and 2/2')
@@ -345,13 +345,13 @@ def check_cap(lane):
     return {'verdict': 'PASS cap: 2 pokes, then none', 'pokes': pokes, 'limitAt': timestamp(limits[0]), 'returnRatio': ratio, 'waitMs': window[1] - window[0]}
 
 def effort_quiet(rows, window, allowed=()):
-    """No auto-effort step of any turn but the WAITING turn and the plugin's own poke turns inside the wait: a request's
+    """No thinking-harder step of any turn but the WAITING turn and the plugin's own poke turns inside the wait: a request's
     step row is written just after its response, so the WAITING turn's own row can land a few milliseconds past the
     WAITING timestamp."""
     closing = [r for r in rows if r.get('event') == 'turn' and timestamp(r) >= window[0] - 1000]
     waiting_turn = closing[0].get('turnId') if closing else None
     if any(r.get('event') == 'step' and window[0] < timestamp(r) < window[1] and (waiting_turn is None or r.get('turnId') != waiting_turn) and not any(lo <= timestamp(r) <= hi for lo, hi in allowed) for r in rows):
-        raise ValueError('FAIL auto-effort ran during the wait outside a poke')
+        raise ValueError('FAIL thinking-harder ran during the wait outside a poke')
 
 def check_1h(lane, warm1h):
     """One 1h-TTL lane: with warm1h, one poke at 80% carries a >1h wait; without, a refusal and no poke."""
@@ -363,7 +363,7 @@ def check_1h(lane, warm1h):
     window, ratio = reply_window(lane)
     gap = window[1] - window[0]
     if not isinstance(lane.get('effort'), list):
-        raise ValueError('NOT RUN: auto-effort evidence missing')
+        raise ValueError('NOT RUN: thinking-harder evidence missing')
     admits = [r for r in judged if r.get('event') == 'admit']
     if not warm1h:
         effort_quiet(lane['effort'], window)

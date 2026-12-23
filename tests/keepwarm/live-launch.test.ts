@@ -54,11 +54,11 @@ test('a lane starts claude in its own tmux server with the prompt file as one ar
   const result = python(`with tempfile.TemporaryDirectory() as d:
  root=pathlib.Path(d);seen=[]
  m.os.environ={'CLAUDECODE':'1','CLAUDE_CODE_SESSION_ID':'parent','ENABLE_PROMPT_CACHING_1H':'1','CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL':'1h','CACHE_LIVE_CONTROL_KEEPWARM_MAX_POKES':'9','CACHE_LIVE_CONTROL_RAISE_AFTER_EXPIRIES':'1','KEEP':'yes','CLAUDE_CONFIG_DIR':str(root/'seat')};m.Path.home=classmethod(lambda cls: root)
- (root/'seat').mkdir();(root/'seat/settings.json').write_text(json.dumps({'enabledPlugins':{'handoff-compaction@market':True,'auto-effort@market':True}}))
+ (root/'seat').mkdir();(root/'seat/settings.json').write_text(json.dumps({'enabledPlugins':{'handoff-compaction@market':True,'thinking-harder@market':True}}))
  m.cleanup=lambda *a:{'nativeSocketClosed':True,'ownedProcessesRemaining':[],'errors':[]}
  def run(argv,**kw): seen.append((argv,kw.get('env')));return types.SimpleNamespace(stdout='',stderr='stopped fixture',returncode=1)
  m.run=run
- try: m.lane(types.SimpleNamespace(cwd=root,auto_effort_dir=root,claude='/opt/claude-code/claude'),root/'out','ttl-1h',cache='1h')
+ try: m.lane(types.SimpleNamespace(cwd=root,thinking_harder_dir=root,claude='/opt/claude-code/claude'),root/'out','ttl-1h',cache='1h')
  except RuntimeError as e: assert 'ERROR launch' in str(e) and 'stopped fixture' in str(e),e
  argv,env=seen[0]
  assert argv[:2]==['tmux','-f'] and argv[argv.index('-L')+1].startswith('kw-ttl-1h-') and argv[argv.index('-c')+1]==str(root),argv
@@ -67,7 +67,7 @@ test('a lane starts claude in its own tmux server with the prompt file as one ar
   expect(result.status, result.stdout + result.stderr).toBe(0);
 });
 test.each([
-  [{ enabledPlugins: { 'handoff-compaction@market': true, 'handoff-compaction@other': true, 'auto-effort@market': true, 'handoff-compaction-x@m': true } }, { 'handoff-compaction@market': false, 'handoff-compaction@other': false }],
+  [{ enabledPlugins: { 'handoff-compaction@market': true, 'handoff-compaction@other': true, 'thinking-harder@market': true, 'handoff-compaction-x@m': true } }, { 'handoff-compaction@market': false, 'handoff-compaction@other': false }],
   [{ enabledPlugins: { 'handoff-compaction@market': false } }, {}], [{ enabledPlugins: null }, {}], [{}, {}],
 ])('a lane chat runs with every handoff-compaction plugin its seat enables turned off: %j', (seat, off) => {
   const result = python(`print(m.lane_settings(json.loads(${JSON.stringify(JSON.stringify(seat))})))`);
