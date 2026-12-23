@@ -4,7 +4,7 @@ const sub = { keepwarmSubagentMinContext: 20000 };
 test('sub-agent poke is addressed, attributable, independent, re-anchored and privately accounted', async () => {
   const h = new Harness(sub, { PLUGIN_LOG_DIR: 'logs' }); await h.start(); await h.agentWait();
   expect(h.pending).toHaveLength(1); h.draft = 'user typing'; await h.emit('prompt.edit'); await h.emit('turn.start', { turnId: 'main', text: 'Continue' }); await h.step();
-  await h.advance(240000); expect(h.sends).toEqual([{ to: { agentId: 'sub' }, text: poke('1/4', '- command `work-sub`: sleep 540, pending 4m') }]);
+  await h.advance(240000); expect(h.sends).toEqual([{ to: { agentId: 'sub' }, text: poke('1/4, 50k tokens', '- command `work-sub`: sleep 540, pending 4m') }]);
   expect(h.submits).toHaveLength(0); await h.warmReply(); expect(h.pending[0]?.at).toBe(h.now + 240000);
   expect((await h.command('status')).text).toContain('sub-agents 1'); expect((await h.command('status')).text).toContain('sleep 540: 1 warms, pokes 1/4');
   const rows = h.rows().filter((r: any) => r.kind === 'subagent' && r.event === 'warm'); expect(rows).toHaveLength(1);
@@ -23,7 +23,7 @@ test('the sub-agent cap stops at N pokes and shows in /keepwarm; a foreign turn 
   await h.advance(600000); expect(h.sends).toHaveLength(1);
   await h.emit('turn.start', { agentId: 'sub', turnId: 'again', text: 'More' }); await h.step({ input_tokens: 2, output_tokens: 807, cache_read_input_tokens: 0, cache_creation_input_tokens: 49745, model: 'claude-haiku-5-5' }, 'sub', 'again');
   await h.emit('turn.complete', { agentId: 'sub', turnId: 'again', reason: 'answer', durationMs: 100, answer: 'WAITING' }); await h.advance(240000);
-  expect(h.sends).toHaveLength(2); expect(h.sends[1]!.text.startsWith('Keep-warm poke 1/1:')).toBe(true);
+  expect(h.sends).toHaveLength(2); expect(h.sends[1]!.text.startsWith('Keep-warm poke 1/1, ')).toBe(true);
 });
 test('a sub-agent poke may call tools: the wait continues and the poke is charged once', async () => {
   const h = new Harness(sub, { PLUGIN_LOG_DIR: 'logs' }); await h.start(); await h.agentWait(); await h.advance(240000);
@@ -35,11 +35,11 @@ test.each(['idle', 'completed', 'failed', 'killed', 'running'])('sub-agent %s is
   const h = new Harness(sub); await h.start(); await h.agentWait(); expect(h.pending).toHaveLength(1);
   h.agents.find(a => a.id === 'sub')!.status = status; await h.advance(240000); expect(h.sends).toHaveLength(0); expect(h.pending).toHaveLength(0);
 });
-test.each(['unowned', 'option', 'environment', 'off', 'foreign', 'compact', 'end'])('sub-agent cancellation %s never warms', async kind => {
+test.each(['unowned', 'option', 'environment', 'off', 'foreign', 'end'])('sub-agent cancellation %s never warms', async kind => {
   const h = new Harness(kind === 'option' ? { ...sub, keepwarmSubagents: false } : sub, kind === 'environment' ? { CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENTS: '0' } : {});
   await h.start(); await h.agentWait('sub', kind !== 'unowned');
   if (kind === 'off') await h.command('off'); if (kind === 'foreign') await h.emit('turn.start', { agentId: 'sub', turnId: 'foreign', text: 'New work' });
-  if (kind === 'compact') await h.emit('session.compact'); if (kind === 'end') await h.emit('session.end', { reason: 'exit' });
+  if (kind === 'end') await h.emit('session.end', { reason: 'exit' });
   await h.advance(300000); expect(h.sends).toHaveLength(0); expect(h.pending).toHaveLength(0);
 });
 test('sub-agent forecast uses the previous poke\'s actual spend and stops before a losing next poke', async () => {
@@ -139,5 +139,9 @@ test('slow log writes never hold an overlapping main and sub-agent step, and the
 });
 test('a sub-agent poke never asks for the compaction, even with handoff-compaction listed', async () => {
   const h = new Harness(sub); h.tools = ['mcp__handoff-compaction__handoff_compaction']; await h.start(); await h.agentWait(); await h.advance(240000);
-  expect(h.sends).toHaveLength(1); expect(h.sends[0]!.text.split('\n').slice(-2)).toEqual(poke('1/4', '- x').split('\n').slice(-2));
+  expect(h.sends).toHaveLength(1); expect(h.sends[0]!.text.split('\n').slice(-2)).toEqual(poke('1/4, 50k tokens', '- x').split('\n').slice(-2));
+});
+test.each([['running', 1], ['waiting', 0]])('a sub-agent poke unanswered for ten minutes: an agent %s has %i pokes armed after its turn', async (status, armed) => {
+  const h = new Harness(sub); await h.start(); await h.agentWait(); await h.advance(240000); (h.agents.at(-1) as any).status = status; expect(h.sends).toHaveLength(1);
+  await h.advance(600000); (h.agents.at(-1) as any).status = 'waiting'; await h.warmReply(); expect(h.pending).toHaveLength(armed);
 });

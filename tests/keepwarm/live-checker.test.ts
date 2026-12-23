@@ -23,8 +23,8 @@ test.each(['wrong-time', 'missing-poke', 'extra-turn', 'effort-step', 'missing-s
   const input: any = pair(), warm = input.lanes[0];
   if (problem === 'wrong-time') warm.log.find((r: any) => r.event === 'admit').at += 10000;
   if (problem === 'missing-poke') warm.log = warm.log.filter((r: any) => !(r.event === 'poke' && r.pokes.count === 2));
-  if (problem === 'poke-text') warm.transcript[1].message.content[0].text = warm.transcript[1].message.content[0].text.replace('stop it now', 'leave it');
-  if (problem === 'wrong-id') warm.transcript[3].message.content[0].text = warm.transcript[3].message.content[0].text.replace('task1', 'other');
+  if (problem === 'poke-text') warm.transcript[2].attachment.content[0] = warm.transcript[2].attachment.content[0].replace('act now', 'leave it');
+  if (problem === 'wrong-id') warm.transcript[5].attachment.content[0] = warm.transcript[5].attachment.content[0].replace('task1', 'other');
   if (problem === 'cold-poke') warm.log.find((r: any) => r.event === 'poke').usage = usage(0);
   if (problem === 'control-poke') input.lanes[1].transcript.splice(1, 0, warm.transcript[1], warm.transcript[2]);
   if (problem === 'lapse') input.lanes[0] = mainLane(1);
@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory() as d:
  if sys.argv[2]=='fifo': os.mkfifo(p)
  elif sys.argv[2]=='symlink':\n  target=pathlib.Path(d)/'target';target.write_text('{}\\n');p.symlink_to(target)
  else:
-  # Sparse: the reader refuses by size before reading, and writing 70 MiB raced the helper's 5 s timeout under a loaded suite.
+  # Sparse: the reader refuses by size before reading, and writing 70 MiB is time spent on nothing.
   with p.open('wb') as f: f.truncate(70*1024*1024)
  try: m.rows(p)
  except (ValueError,OSError,RuntimeError): sys.exit(0)

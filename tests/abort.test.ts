@@ -81,7 +81,7 @@ test('every hook the plugin registers settles when its signal aborts, its awaits
     const control = new AbortController();
     const streaming = event === 'turn.step';
     const next = Object.assign(streaming ? async function* () { await never(); } : () => never(), { signal: control.signal });
-    const out = fn(stalled as EngineInterface, { agentId: 'sub', args: '', tool: 'SendMessage', to: 'sub', message: 'm', reason: 'clear' }, next);
+    const out = fn(stalled as EngineInterface, { agentId: 'sub', args: '', tool: 'SendMessage', to: 'sub', message: 'm', reason: 'clear', props: {} }, next);
     const run: Promise<unknown> = streaming ? (out as AsyncGenerator).next() : out as Promise<unknown>;
     const first = await state(run);
     control.abort('stalled');

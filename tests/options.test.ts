@@ -136,6 +136,7 @@ describe('the option variables', () => {
       keepwarmMaxPokes: 'CACHE_LIVE_CONTROL_KEEPWARM_MAX_POKES',
       keepwarmSubagents: 'CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENTS',
       keepwarmSubagentMinContext: 'CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENT_MIN_CONTEXT',
+      keepwarmLine: 'CACHE_LIVE_CONTROL_KEEPWARM_LINE',
     });
   });
 

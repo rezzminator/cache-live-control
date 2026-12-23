@@ -123,13 +123,16 @@ def reply_text(record):
     return '\n'.join(b.get('text', '') for b in content if isinstance(b, dict) and b.get('type') == 'text')
 
 POKE = 'Keep-warm poke '
-POKE_STALE = 'If any of these is stale or was started by accident, stop it now.'
-# The main chat's poke carries this line between the two when handoff-compaction is installed and the cache is not 1h already.
+POKE_LOOK = 'Take one cheap look per item, unless the facts above or an earlier poke already answer it: is it alive, moving and on the task you gave it? Read only the end of its file (`tail -c 1500`), never a whole output or transcript.'
+POKE_ACT = 'Healthy: leave it alone. Stuck, failed, looping, off-task or pointless: act now (fix, message, restart or stop it) and say so. Start no new work and do not poll.'
+# The main chat's poke carries this line before its last when handoff-compaction is installed and the cache is not 1h already.
 POKE_COMPACT = 'If you will still be waiting at the next poke, call handoff_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.'
-POKE_FOOTER = 'Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.'
+POKE_FOOTER = 'End with one line, the last thing your reader sees: what you wait on, its state and what it brings back. Where your own instructions fix how a waiting reply looks, they win.'
 # A poke opens with its header on a line of its own; a prompt that only names the header (the lane's launch) is never a poke.
-POKE_HEAD = re.compile(r'^Keep-warm poke \d+/\d+: ', re.M)
-BULLET = re.compile(r'^- (agent|command|Monitor|workflow) `([^`]+)`: (.+), pending (\d+m|\d+h\d\dm)$')
+# In a main chat drawn on a terminal the poke's prompt is this one line, and the text above rides the same turn as the plugin's note.
+POKE_PROMPT = re.compile(r'^Keep-warm poke \d+/\d+: check what you wait on, as its note says\.', re.M)
+POKE_HEAD = re.compile(r'^Keep-warm poke \d+/\d+, \S+ tokens: ', re.M)
+BULLET = re.compile(r'^- (agent|command|Monitor|workflow) `([^`]+)`: (.+), pending (\d+m|\d+h\d\dm)((?:, (?:pending|running|waiting|idle|last active \S+ ago|last written \S+ ago|output [\d.]+ [KM]?B|`[^`]+`))*)$')
 
 def prompt_row(record):
     """A user row that opens a turn: text, not only tool results."""
@@ -138,19 +141,31 @@ def prompt_row(record):
     content = record.get('message', {}).get('content', [])
     return isinstance(content, str) or any(isinstance(b, dict) and b.get('type') == 'text' for b in content)
 
+def poke_note(record):
+    """The text of this plugin's note in an attachment row, '' for any other row."""
+    note = record.get('attachment') if record.get('type') == 'attachment' else None
+    if not isinstance(note, dict) or note.get('type') != 'plugin_note' or note.get('plugin') != 'cache-live-control':
+        return ''
+    return '\n'.join(t for t in note.get('content', []) if isinstance(t, str))
+
 def poke_turns(records):
     """Each visible poke the plugin submitted: its prompt row, its text from the poke header through the footer, and the
     rows of its whole turn (the prompt up to the next prompt), which are the plugin's own traffic, never the chat's."""
     turns = []
     for i, record in enumerate(records):
         text = reply_text(record) if prompt_row(record) else ''
+        short = POKE_PROMPT.search(text)
+        last = next((j for j in range(i + 1, len(records)) if prompt_row(records[j])), len(records))
+        if short:
+            text = '\n'.join(poke_note(r) for r in records[i + 1:last])
         head = POKE_HEAD.search(text)
+        if short and not head:
+            raise ValueError('FAIL poke without its note, transcript line ' + str(i + 1))
         if not head:
             continue
         start = head.start()
         end = text.find(POKE_FOOTER, start)
         end = len(text) if end < 0 else end + len(POKE_FOOTER)
-        last = next((j for j in range(i + 1, len(records)) if prompt_row(records[j])), len(records))
         turns.append({'index': i, 'text': text[start:end], 'rows': range(i, last)})
     return turns
 
@@ -158,9 +173,9 @@ def poke_items(text, n, total):
     """The ids one poke names, after its exact header, one well-formed bullet per pending item and its exact closing lines,
     with or without the compaction line."""
     lines = text.split('\n')
-    header = f'{POKE}{n}/{total}: your prompt cache was about to expire, so this message keeps it warm while you wait on:'
-    tail = 3 if lines[-2:-1] == [POKE_COMPACT] else 2
-    if len(lines) < tail + 2 or lines[0] != header or lines[-tail] != POKE_STALE or lines[-1] != POKE_FOOTER:
+    header = re.escape(f'{POKE}{n}/{total}, ') + r'\d+k? tokens: your prompt cache was about to expire, so this turn keeps it warm\. Check the health of what you wait on:'
+    tail = 4 if lines[-2:-1] == [POKE_COMPACT] else 3
+    if len(lines) < tail + 2 or not re.fullmatch(header, lines[0]) or lines[-tail:2 - tail] != [POKE_LOOK, POKE_ACT] or lines[-1] != POKE_FOOTER:
         raise ValueError('FAIL poke text: ' + json.dumps(text[:400]))
     found = [BULLET.match(line) for line in lines[1:-tail]]
     if not all(found):
@@ -449,7 +464,7 @@ def check_subagents(evidence):
             replies = [records[j] for j in turn['rows'] if records[j].get('type') == 'assistant']
             if not replies:
                 raise ValueError('FAIL sub-agent poke turn absent')
-            # The poke may let the model stop stale work: its tool calls are recorded, never failed.
+            # The poke has the model check what it waits on: its tool calls are recorded, never failed.
             tools += [b.get('name') for r in replies for b in r.get('message', {}).get('content', []) if isinstance(b, dict) and b.get('type') == 'tool_use']
             seen, total = set(), dict.fromkeys(keys, 0)
             for reply in replies:

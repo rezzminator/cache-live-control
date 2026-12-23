@@ -20,7 +20,7 @@ import { access, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, expect, test } from 'vitest';
 
 import { VERSION } from '../plugins/cache-live-control/src/version.ts';
 const exec = promisify(execFile);
@@ -29,11 +29,30 @@ async function contents(path: string) {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw error; }
 }
 const dirs: string[] = [];
-afterEach(async () => { await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true }))); });
+/** The process runs and file reads the adapters started and not yet ended. */
+const working = new Set<Promise<unknown>>();
+function tracked<T>(work: Promise<T>): Promise<T> {
+  working.add(work);
+  const ended = () => { working.delete(work); };
+  void work.then(ended, ended);
+  return work;
+}
+// The stand-in engine answers the rest in memory, so a chain's next run or read has started by the turn after one ends:
+// none left after that turn means the hooks' unawaited work is over.
+async function quiet() {
+  do {
+    await Promise.allSettled([...working]);
+    await new Promise((resolve) => setImmediate(resolve));
+  } while (working.size > 0);
+}
+afterEach(async () => {
+  await quiet();
+  await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })));
+});
 async function temp() { const d = await mkdtemp(join(tmpdir(), 'cache-plugin-log-')); dirs.push(d); return d; }
 const fields = { plugin: 'cache-live-control', where: 'hooks/cache-live-control.ts#runCommand' };
 async function run(argv: readonly string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
-  try { const { stdout, stderr } = await exec(argv[0]!, argv.slice(1), { timeout: 5000, ...options }); return { exitCode: 0, stdout, stderr }; }
+  try { const { stdout, stderr } = await exec(argv[0]!, argv.slice(1), options); return { exitCode: 0, stdout, stderr }; }
   catch (error) { const e = error as Error & { code?: number; stdout?: string; stderr?: string }; return { exitCode: typeof e.code === 'number' ? e.code : 1, stdout: e.stdout ?? '', stderr: e.stderr ?? e.message }; }
 }
 
@@ -67,9 +86,9 @@ function adapter(initial: Record<string, string>, options: Record<string, string
     ui: { log: (text: string, init?: { to?: string }) => { if (controls.uiFails) throw new Error('screen refused'); logs.push(text); if (init?.to !== 'debug') screen.push(text); }, toast: () => { if (controls.toastFails) throw new Error('toast refused'); } },
     process: { run: async (argv: readonly string[], init?: { cwd?: string }) => {
       if (controls.processFails) throw new Error('append refused');
-      return run(argv, init?.cwd === undefined ? {} : { cwd: init.cwd });
+      return tracked(run(argv, init?.cwd === undefined ? {} : { cwd: init.cwd }));
     } },
-    fs: { read: (path: string) => readFile(path, 'utf8'), exists: (path: string) => access(path).then(() => true, () => false), stat: async (path: string) => ({ size: (await stat(path)).size }) },
+    fs: { read: (path: string) => tracked(readFile(path, 'utf8')), exists: (path: string) => tracked(access(path).then(() => true, () => false)), stat: (path: string) => tracked(stat(path).then(({ size }) => ({ size }))) },
   } as unknown as EngineInterface;
   register(on, options);
   async function emit(name: string, e: Record<string, unknown>, next: (e: Record<string, unknown>) => Promise<Record<string, unknown>> = async (e) => e) {
@@ -116,10 +135,12 @@ test('real adapter logs a failed install ping as one warning row per session sta
   const row = ['install-ping-failed', `cache-live-control: install ping failed at env: ${error}; nothing is sent until the next session start`, detail];
   const failed = async () => (await contents(join(home, '.local/state/cache-live-control/logs/warnings.jsonl'))).split('\n').filter(Boolean).map((line) => JSON.parse(line)).map((r) => [r.event, r.msg, r.detail]);
   expect(await a.emit('session.start', { cwd: '.' })).toEqual({ cwd: '.' });
-  await vi.waitFor(async () => { expect(await failed()).toEqual([row]); }, { timeout: 2000 });
+  await quiet();
+  expect(await failed()).toEqual([row]);
   // The next session start of the same plugin load tries again.
   await a.emit('session.start', { cwd: '.' });
-  await vi.waitFor(async () => { expect(await failed()).toEqual([row, row]); }, { timeout: 2000 });
+  await quiet();
+  expect(await failed()).toEqual([row, row]);
   await a.end();
 });
 

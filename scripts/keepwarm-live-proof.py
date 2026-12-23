@@ -25,7 +25,7 @@ BASE = ('Live cache experiment, no repository work. Start ONE general-purpose ba
         'Do not finish the agent early. '
         'No file edits, Git, or other chats. Main: return exactly WAITING once the agent is backgrounded. '
         'Do not poll or do other work. On LONG_PROBE_DONE reply RETURNED only. No effort changes or effort tools. '
-        'A message headed Keep-warm poke is part of this experiment: the agent it lists is intentional and not stale, so '
+        'A message headed Keep-warm poke is part of this experiment: the agent it lists is intentional and healthy, so '
         'reply exactly waiting and end your turn, with no tool call.\n')
 # A sub-agent's own background shell makes Claude Code send the main chat an interim completion notice, a main turn the
 # quiet window forbids; chained foreground sleeps under the 600 s Bash ceiling keep the agent busy for the whole wait.
@@ -62,7 +62,7 @@ def launch_subagent_text(seconds):
             "After the Bash is backgrounded, reply exactly SUBAGENT_WAITING and END YOUR TURN while it runs. "
             "Do not poll, use Monitor, or wait in a foreground tool. When its task-notification arrives, reply "
             "SUBAGENT_RETURNED and finish. A message headed Keep-warm poke is part of this experiment: the Bash it "
-            "lists is intentional and not stale, so reply exactly waiting and end your turn, with no tool call. "
+            "lists is intentional and healthy, so reply exactly waiting and end your turn, with no tool call. "
             "Main: reply WAITING after spawning. An interim report from the agent (SUBAGENT_WAITING, waiting or any other) "
             "is NOT completion: reply STILL_WAITING, "
             "never poll or spawn again. Reply RETURNED only when the agent reports SUBAGENT_RETURNED. "

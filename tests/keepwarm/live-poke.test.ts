@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { requests, usage, poke, message, mainLane, checkPair, pair, launchText } from './live-fixtures.ts';
-const stale = 'If any of these is stale or was started by accident, stop it now.';
+const act = 'Healthy: leave it alone. Stuck, failed, looping, off-task or pointless: act now (fix, message, restart or stop it) and say so. Start no new work and do not poll.';
 /** The cap lane: two pokes, the plugin's poke-limit stop, then a wait running past when a third would have been due. */
 function capLane() {
   const lane: any = mainLane(2, { max: 2, back: 900000, read: 20000 });
@@ -8,12 +8,13 @@ function capLane() {
   lane.limitState = { state: 'stopped', reason: 'poke-limit', pokes: { count: 2, max: 2 } };
   return lane;
 }
-test.each([['good', 0, 'PASS cap: 2 pokes, then none'], ['third', 2, 'FAIL cap: pokes'], ['no-limit', 2, 'FAIL cap: no poke-limit decision'], ['short', 2, 'NOT RUN: the wait ended before a third poke was due'], ['no-limit-state', 2, 'FAIL poke limit session state absent'], ['launch-prompt', 0, 'PASS cap: 2 pokes, then none']] as const)('cap evidence %s is judged', (problem, status, text) => {
+test.each([['good', 0, 'PASS cap: 2 pokes, then none'], ['third', 2, 'FAIL cap: pokes'], ['no-limit', 2, 'FAIL cap: no poke-limit decision'], ['short', 2, 'NOT RUN: the wait ended before a third poke was due'], ['no-limit-state', 2, 'FAIL poke limit session state absent'], ['launch-prompt', 0, 'PASS cap: 2 pokes, then none'], ['no-note', 2, 'FAIL poke without its note']] as const)('cap evidence %s is judged', (problem, status, text) => {
   let lane: any = capLane();
   if (problem === 'third') { const three: any = mainLane(3, { max: 2, back: 900000, read: 20000 }); lane = { ...three, log: [...three.log, lane.log.at(-1)], limitState: lane.limitState }; }
   if (problem === 'no-limit') lane.log = lane.log.filter((r: any) => r.reason !== 'poke-limit');
   if (problem === 'short') { const short: any = mainLane(2, { max: 2, back: 700000, read: 20000 }); lane = { ...short, log: [...short.log, lane.log.at(-1)], limitState: lane.limitState }; }
   if (problem === 'no-limit-state') delete lane.limitState;
+  if (problem === 'no-note') lane.transcript = lane.transcript.filter((r: any) => r.type !== 'attachment');
   if (problem === 'launch-prompt') lane.transcript.unshift(message(launchText, 500, 'user'));
   const result = checkPair({ mode: 'cap', lanes: [lane] });
   expect(result.status, result.stdout).toBe(status); expect(result.stdout).toContain(text);
@@ -54,8 +55,8 @@ test('a launch prompt that names the poke is the chat\'s own prompt, never a pok
   const result = checkPair(input);
   expect(result.status, result.stdout).toBe(0);
 });
-test.each([['If you will still be waiting at the next poke, call handoff_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.', 0], ['If you will still be waiting, compact.', 2]] as const)('a main poke carrying the line %j between its stale and reply lines exits %s', (line, status) => {
-  const input: any = JSON.parse(JSON.stringify(pair()).replaceAll(stale, stale + '\\n' + line));
+test.each([['If you will still be waiting at the next poke, call handoff_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.', 0], ['If you will still be waiting, compact.', 2]] as const)('a main poke carrying the line %j before its closing line exits %s', (line, status) => {
+  const input: any = JSON.parse(JSON.stringify(pair()).replaceAll(act, act + '\\n' + line));
   const result = checkPair(input);
   expect(result.status, result.stdout).toBe(status);
 });

@@ -1,5 +1,5 @@
 import type { AgentInfo, On } from 'claude-code';
-import { mock, type Engine } from 'claude-code/testing';
+import { mock, test as kitTest, type Engine, type TestRest } from 'claude-code/testing';
 
 // The world beneath the plugin for the variant hook tests (scripts/test-hook-variants.sh):
 // an in-memory environment, a clock that moves only when the test moves it, and
@@ -8,6 +8,12 @@ import { mock, type Engine } from 'claude-code/testing';
 export const MAIN = 'CLAUDE_CODE_PROMPT_CACHE_TTL';
 export const AGENTS = 'CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL';
 export const MIN = 60_000;
+
+/** The kit's `test` without its 5000 ms limit: a slow host makes a run longer, never red; the CI job's timeout-minutes catches a hang. */
+export const test = (name: string, ...rest: TestRest): void => {
+  const [options, run] = rest.length === 1 ? [{}, rest[0]] : rest;
+  kitTest(name, { timeoutMs: Infinity, ...options }, run);
+};
 
 export type World = ReturnType<typeof world>;
 

@@ -11,7 +11,7 @@ function inspect(path, text, label = path) {
   count++;
   // The repository's own agent and command prompts (.claude/) state the forbidden prefixes as a rule, so they are not scanned for them.
   if (!path.startsWith('.claude/') && forbidden.some(value => text.includes(value)) || (text.match(/[\w.+-]+@[\w.-]+\.(?:com|net|org)\b/g) ?? []).some(email => !/@example\.(?:com|net|org)$/.test(email))) { console.error(`LEAK ${label}`); failed = true; }
-  if (/^plugins\/cache-live-control\/(?:hooks\/keepwarm(?:-state-file)?\.(?:ts|mjs)|src\/keepwarm\/.*\.ts)$/.test(path) && /\bprofessor\b|\bpfm\b/i.test(text)) { console.error(`STANDALONE ${label}`); failed = true; }
+  if (/^plugins\/cache-live-control\/(?:hooks\/keepwarm(?:-state-file|-look|-store)?\.(?:ts|mjs)|src\/keepwarm\/.*\.ts)$/.test(path) && /\bprofessor\b|\bpfm\b/i.test(text)) { console.error(`STANDALONE ${label}`); failed = true; }
   if (/^(?:plugins\/cache-live-control\/src\/keepwarm|tests\/keepwarm)\/.*\.ts$/.test(path) && text.split('\n').length - 1 > 300) { console.error(`SIZE ${label}: exceeds 300 lines`); failed = true; }
   if (path === 'plugins/cache-live-control/hooks/keepwarm.ts' && text.split('\n').length - 1 > 500) { console.error(`SIZE ${label}: exceeds 500 lines`); failed = true; }
   if (/^plugins\/cache-live-control\/src\/keepwarm\/.*\.ts$/.test(path) && (/\$\./.test(text) || /^import (?!type\b)/m.test(text))) { console.error(`PURE ${label}`); failed = true; }

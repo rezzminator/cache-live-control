@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'claude-code/testing';
-import { cache, MAIN, MIN, START, world } from '../world.ts';
+import { describe, expect } from 'claude-code/testing';
+import { cache, MAIN, MIN, START, world, test } from '../world.ts';
 
 // Run by scripts/test-hook-variants.sh with the manifest defaults mainTtl=5m and
 // raiseAfterExpiries="abc": a bad option is ignored by name, and /cache shows it.

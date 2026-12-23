@@ -1,5 +1,5 @@
-import { describe, expect, test, type Engine } from 'claude-code/testing';
-import { AGENTS, cache, MAIN, MIN, raiseLine, START, world } from '../world.ts';
+import { describe, expect, type Engine } from 'claude-code/testing';
+import { AGENTS, cache, MAIN, MIN, raiseLine, START, world, test } from '../world.ts';
 
 // Run by scripts/test-hook-variants.sh with the manifest defaults mainTtl=5m,
 // raiseAfterExpiries=2 and ttlNotice=true: the user's own setup.
