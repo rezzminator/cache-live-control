@@ -1,6 +1,6 @@
 {
   "name": "cache-live-control",
-  "version": "0.11.7",
+  "version": "0.12.0",
   "description": "Change the prompt-cache TTL (5m, 1h or automatic) of one Claude Code chat with /cache: instantly, with no model turn, for the main chat, its sub-agents or both, and keep its background waits warm with visible keep-warm pokes.",
   "license": "MIT",
   "author": {
@@ -24,6 +24,7 @@
     "professor",
     "keep-warm"
   ],
+  "types": "./contract.d.ts",
   "userConfig": {
     "mainTtl": {
       "type": "string",
@@ -102,6 +103,12 @@
       "title": "Keep-warm: minimum sub-agent context tokens",
       "description": "Do not keep-warm poke a sub-agent with a smaller context; with the parent wake, a smaller rewrite is not worth saving.",
       "default": 100000
+    },
+    "keepwarmLine": {
+      "type": "boolean",
+      "title": "Keep-warm: line above the prompt",
+      "description": "While the chat waits on background work, show one line above the prompt: the time to the next keep-warm poke and the pokes used, or why this wait is not kept warm. /keepwarm status shows the same with this off.",
+      "default": true
     }
   }
 }

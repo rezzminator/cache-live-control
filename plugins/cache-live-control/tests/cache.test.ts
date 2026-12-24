@@ -1,5 +1,6 @@
 import type { On } from 'claude-code';
-import { describe, expect, mock, test, type Engine } from 'claude-code/testing';
+import { describe, expect, mock, type Engine } from 'claude-code/testing';
+import { test } from './untimed';
 
 // Run with `claude plugin test plugins/cache-live-control`: the plugin loads
 // from this folder under the engine's own host; `on` here sits beneath it and

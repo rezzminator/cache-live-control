@@ -29,11 +29,13 @@ export function decideWarm(input: DecisionInput): Decision {
   if (input.saved - input.spent - input.forecast + 1e-9 < input.forecast * 0.1) return stop('marginal');
   return { action: 'warm', reason: 'eligible', items: needed.map(item => item.id) };
 }
-/** Why a plugin reload rediscovers no main-chat wait, or null to go on: a send anchor restored for this session, keep-warm on and,
- * once the agents are listed (`items` given), at least one running agent the main loop spawned. */
-export type ReseedSkip = 'no-anchor' | 'off' | 'nothing-pending';
-export function reseedSkip(input: { anchor: boolean; enabled: boolean; items?: number }): ReseedSkip | null {
+/** Why no main-chat wait is rediscovered where no Stop will arm it, or null to go on: this session leaves a trace of one (a
+ * send anchor, a wait kept through a reload, a turn this copy saw), keep-warm on, no turn running and, once the agents are listed (`items`
+ * given), at least one item pending. */
+export type ReseedSkip = 'no-anchor' | 'off' | 'busy' | 'nothing-pending';
+export function reseedSkip(input: { anchor: boolean; enabled: boolean; busy?: boolean; items?: number }): ReseedSkip | null {
   if (!input.anchor) return 'no-anchor';
   if (!input.enabled) return 'off';
+  if (input.busy) return 'busy';
   return input.items === 0 ? 'nothing-pending' : null;
 }

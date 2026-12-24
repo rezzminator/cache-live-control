@@ -23,8 +23,8 @@ test.each(['wrong-time', 'missing-poke', 'extra-turn', 'effort-step', 'missing-s
   const input: any = pair(), warm = input.lanes[0];
   if (problem === 'wrong-time') warm.log.find((r: any) => r.event === 'admit').at += 10000;
   if (problem === 'missing-poke') warm.log = warm.log.filter((r: any) => !(r.event === 'poke' && r.pokes.count === 2));
-  if (problem === 'poke-text') warm.transcript[1].message.content[0].text = warm.transcript[1].message.content[0].text.replace('stop it now', 'leave it');
-  if (problem === 'wrong-id') warm.transcript[3].message.content[0].text = warm.transcript[3].message.content[0].text.replace('task1', 'other');
+  if (problem === 'poke-text') warm.transcript[2].attachment.content[0] = warm.transcript[2].attachment.content[0].replace('act now', 'leave it');
+  if (problem === 'wrong-id') warm.transcript[5].attachment.content[0] = warm.transcript[5].attachment.content[0].replace('task1', 'other');
   if (problem === 'cold-poke') warm.log.find((r: any) => r.event === 'poke').usage = usage(0);
   if (problem === 'control-poke') input.lanes[1].transcript.splice(1, 0, warm.transcript[1], warm.transcript[2]);
   if (problem === 'lapse') input.lanes[0] = mainLane(1);
@@ -41,7 +41,7 @@ test('a wait whose last request has no step row reads it from the anchor of a la
   for (const lane of input.lanes) lane.log = lane.log.map((r: any) => r.event === 'step' && r.at === 1000000 ? { event: 'decision', at: 1001000, anchorAt: 1000000, epoch: 1, reason: 'not-yet' } : r);
   expect(checkPair(input).status).toBe(0);
 });
-test('auto-effort stepping inside a poke turn is the poke\'s own, not wait-time work', () => {
+test('thinking-harder stepping inside a poke turn is the poke\'s own, not wait-time work', () => {
   const input: any = pair();
   input.lanes[0].effort = [{ event: 'turn', ts: 1001010, turnId: 'w' }, { event: 'step', ts: 1242000, turnId: 'p1' }];
   expect(checkPair(input).status, checkPair(input).stdout).toBe(0);
@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory() as d:
  if sys.argv[2]=='fifo': os.mkfifo(p)
  elif sys.argv[2]=='symlink':\n  target=pathlib.Path(d)/'target';target.write_text('{}\\n');p.symlink_to(target)
  else:
-  # Sparse: the reader refuses by size before reading, and writing 70 MiB raced the helper's 5 s timeout under a loaded suite.
+  # Sparse: the reader refuses by size before reading, and writing 70 MiB is time spent on nothing.
   with p.open('wb') as f: f.truncate(70*1024*1024)
  try: m.rows(p)
  except (ValueError,OSError,RuntimeError): sys.exit(0)
@@ -95,7 +95,7 @@ test('all runs the four 5m sequences and leaves ttl-1h to its own lane', () => {
  def lane(args,output,mode,**kwargs):
   output.mkdir(parents=True,exist_ok=True);seen.append(mode);return {}
  m.lane=lane;m.special=lambda *a: 'PASS mock safety';m.checker.check_cap=lambda lane: {'verdict':'PASS mock cap'};m.shutil.which=lambda tool: tool
- sys.argv=['runner','--all','--auto-effort-dir',str(plugin),'--output',str(root/'out')]
+ sys.argv=['runner','--all','--thinking-harder-dir',str(plugin),'--output',str(root/'out')]
  result=m.main()
  assert seen==['warm','control','cap','input','delivery','killed'] and result==0,(seen,result)`);
   expect(result.status, result.stderr).toBe(0);
@@ -115,7 +115,7 @@ test('late API failure becomes VOID during polling rather than a return timeout'
   def poll(self):
    self.n+=1;return [{'type':'assistant','message':{'content':'WAITING'}}]+([{'isApiErrorMessage':True}] if self.n>1 else [])
  m.checker.Journal=Journal
- try: m.lane(types.SimpleNamespace(cwd=cwd,auto_effort_dir=root/'plugin',claude='claude'),root/'out','warm')
+ try: m.lane(types.SimpleNamespace(cwd=cwd,thinking_harder_dir=root/'plugin',claude='claude'),root/'out','warm')
  except (ValueError,RuntimeError) as e:
   print(e);sys.exit(0 if 'VOID API/auth' in str(e) else 1)
  sys.exit(1)`);
@@ -191,16 +191,16 @@ test('a seat-wide PLUGIN_LOG_DIR is where the lane reads, keeping only its own s
  store=root/'store.json'; store.write_text(json.dumps({'env':{'PLUGIN_LOG_DIR':str(seat)}})); (config/'settings.json').symlink_to(store); assert m.log_root(lane,config)==seat
  (config/'settings.json').unlink()
  (config/'settings.json').write_text('{}'); assert m.log_root(lane,config)==lane; assert m.log_root(lane,root/'absent')==lane
- log='"where":"hooks/keepwarm.ts#log"'; (seat/'cache-live-control').mkdir(parents=True); (seat/'auto-effort').mkdir()
+ log='"where":"hooks/keepwarm.ts#log"'; (seat/'cache-live-control').mkdir(parents=True); (seat/'thinking-harder').mkdir()
  (seat/'cache-live-control'/'info.jsonl').write_text('{'+log+',"session":"s1","detail":{"event":"LOADED","at":1}}\\n{'+log+',"session":"s2","detail":{"event":"other","at":0}}\\n')
- (seat/'auto-effort'/'decisions.s1.jsonl').write_text('{"event":"mine"}\\n');(seat/'auto-effort'/'decisions.s10.jsonl').write_text('{"event":"theirs"}\\n')
+ (seat/'thinking-harder'/'decisions.s1.jsonl').write_text('{"event":"mine"}\\n');(seat/'thinking-harder'/'decisions.s10.jsonl').write_text('{"event":"theirs"}\\n')
  assert m.decision_rows(m.plugin_logs(seat),'s1')==[{'event':'LOADED','at':1}],m.decision_rows(m.plugin_logs(seat),'s1')
  assert m.effort_rows(seat,session='s1')==[{'event':'mine'}],m.effort_rows(seat,session='s1')`);
   expect(result.status, result.stderr).toBe(0);
 });
-test('lane log routing reads only decision rows and auto-effort decision files, and passes its env', () => {
+test('lane log routing reads only decision rows and thinking-harder decision files, and passes its env', () => {
   const result = python(`with tempfile.TemporaryDirectory() as d:
- root=pathlib.Path(d); log='"where":"hooks/keepwarm.ts#log"'; effort=root/'auto-effort'
+ root=pathlib.Path(d); log='"where":"hooks/keepwarm.ts#log"'; effort=root/'thinking-harder'
  (root/'cache-live-control').mkdir();effort.mkdir();(root/'cache-live-control'/'info.jsonl').write_text('{'+log+',"detail":{"event":"LOADED","at":1}}\\n');(root/'cache-live-control'/'errors.jsonl').write_text('{'+log+',"detail":{"event":"stop","at":0}}\\n{"where":"hooks/keepwarm.ts#persist","detail":{}}\\n');(effort/'decisions.s1.jsonl').write_text('{"event":"step"}\\n');(effort/'decisions.s1.2.jsonl').write_text('{"event":"step","n":2}\\n');(effort/'decisions.s1.subagent.jsonl').write_text('{"event":"step","agent":"a"}\\n');(effort/'errors.jsonl').write_text('{"event":"not-a-decision"}\\n')
  assert sorted(p.name for p in m.plugin_logs(root))==['errors.jsonl','info.jsonl'],m.plugin_logs(root); assert m.decision_rows(m.plugin_logs(root))==[{'event':'stop','at':0},{'event':'LOADED','at':1}],m.decision_rows(m.plugin_logs(root))
  assert m.effort_rows(root)==[{'event':'step'},{'event':'step','n':2}],m.effort_rows(root); assert m.effort_rows(root,subagent=True)==[{'event':'step','agent':'a'}]
@@ -208,13 +208,13 @@ test('lane log routing reads only decision rows and auto-effort decision files, 
  seen={};m.cleanup=lambda *a:{'nativeSocketClosed':True,'ownedProcessesRemaining':[],'errors':[]}
  def launch(argv,**kw): seen.update(kw['env']);return types.SimpleNamespace(stdout='',stderr='stopped fixture',returncode=1)
  m.run=launch
- try: m.lane(types.SimpleNamespace(cwd=root,auto_effort_dir=root,claude='claude'),root/'out','warm')
+ try: m.lane(types.SimpleNamespace(cwd=root,thinking_harder_dir=root,claude='claude'),root/'out','warm')
  except RuntimeError as e: assert 'stopped fixture' in str(e)
- assert seen.get('PLUGIN_LOG_DIR')==str(root/'out/warm'),seen.get('PLUGIN_LOG_DIR'); assert 'AUTO_EFFORT_LOG_FILE' not in seen,seen
+ assert seen.get('PLUGIN_LOG_DIR')==str(root/'out/warm'),seen.get('PLUGIN_LOG_DIR'); assert 'THINKING_HARDER_LOG_FILE' not in seen,seen
  assert seen.get('CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION')=='false',seen.get('CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION')
  for p in effort.glob('decisions.*.jsonl'): p.unlink()
  try: m.effort_rows(root)
- except RuntimeError as e: assert 'need auto-effort log' in str(e);sys.exit(0)
+ except RuntimeError as e: assert 'need thinking-harder log' in str(e);sys.exit(0)
  sys.exit(1)`);
   expect(result.status, result.stdout + result.stderr).toBe(0);
 });
@@ -226,7 +226,7 @@ test('a lane held at the folder-trust dialog is BLOCKED, nothing typed', () => {
  trust=' Quick safety check: Is this a project you created or one you trust?\\n ❯ 1. Yes, I trust this folder\\n   2. No, exit\\n'
  def run(argv,**kw): seen.append(argv[3] if argv[1]=='-L' else 'new-session');return types.SimpleNamespace(stdout=trust if 'capture-pane' in argv else '',stderr='',returncode=0)
  m.run=run
- try: m.lane(types.SimpleNamespace(cwd=root,auto_effort_dir=root,claude='claude'),root/'out','warm')
+ try: m.lane(types.SimpleNamespace(cwd=root,thinking_harder_dir=root,claude='claude'),root/'out','warm')
  except RuntimeError as e: print(e)
  evidence=json.loads((root/'out/warm/evidence.json').read_text())
  assert evidence.get('trustBlocked') is True and 'send-keys' not in seen,(evidence,seen)`);
@@ -276,7 +276,7 @@ def lane(args,directory,mode,**k):
  finally: print('CLEANED '+mode,flush=True)
  return {}
 m.lane=lane
-sys.argv=['live-proof','--all','--cwd',str(tmp),'--output',str(tmp/'out'),'--auto-effort-dir',str(tmp/'ae')]
+sys.argv=['live-proof','--all','--cwd',str(tmp),'--output',str(tmp/'out'),'--thinking-harder-dir',str(tmp/'ae')]
 print('RESULT',json.dumps({'calls':calls,'code':m.main()}))`);
   expect(result.stdout).toContain('CLEANED warm');
   expect(result.stdout).toContain('STOPPED live: signal 15');

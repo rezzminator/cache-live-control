@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { pokeMessage, pokeCompact, POKE_COMPACT_TOOL, formatLedger, formatOutcome, formatState, type StatusView } from '../../plugins/cache-live-control/src/keepwarm/status.ts';
+import { pokeText } from './stand-in.ts';
 function call<T>(fn: () => T): T | string { try { return fn(); } catch (error) { return String(error); } }
 const items = [{ kind: 'agent', label: 'Audit the release notes', firstSeenAt: 0 }, { kind: 'command', label: 'npm test', firstSeenAt: 60000 }];
 test('clear, command and ledger share truthful values', () => {
@@ -27,24 +28,19 @@ test('/keepwarm names a reached poke limit with its count', () => {
   const view: StatusView = { enabled: true, source: 'launch', reason: 'poke-limit', pokes: { count: 4, max: 4 }, items, now: 60000, warms: 4, nextInMs: 0, ttl: '5m', ttlSource: 'env', context: 50000, ledger: null, session: { spent: 0, warms: 0, episodes: 0, estimatedNet: 0, unknown: 0 }, lastOutcome: null };
   expect(call(() => formatState(view))).toContain('stopped: poke limit reached 4/4 [poke-limit]');
 });
-const head = 'Keep-warm poke 1/4: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n';
-const tail = '\nIf any of these is stale or was started by accident, stop it now.\nOtherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.';
-test('the poke names one pending item by kind, real id, sanitized label and elapsed time', () => {
-  expect(call(() => pokeMessage({ n: 1, max: 4, now: 240000, compact: false, items: [{ id: 'a46e2aabaedd0967e', kind: 'agent', label: 'Audit the release notes', firstSeenAt: 0 }] })))
-    .toBe(head + '- agent `a46e2aabaedd0967e`: Audit the release notes, pending 4m' + tail);
+const agent = { id: 'a46e2aabaedd0967e', kind: 'agent', label: 'Audit the release notes', firstSeenAt: 0 };
+test.each([
+  ['an agent nothing more is known of', agent, '- agent `a46e2aabaedd0967e`: Audit the release notes, pending 1h05m'],
+  ['an agent that acted 2m ago', { ...agent, status: 'running', activeAt: 3780000, path: '/t/a46e2aabaedd0967e.output' }, '- agent `a46e2aabaedd0967e`: Audit the release notes, pending 1h05m, running, last active 2m ago, `/t/a46e2aabaedd0967e.output`'],
+  ['a command whose output stopped 40m ago', { id: 'bnlqavl3a', kind: 'command', label: 'npm test', firstSeenAt: 60000, path: '/t/bnlqavl3a.output', size: 12600, writtenAt: 1500000 }, '- command `bnlqavl3a`: npm test, pending 1h04m, output 12 KB, last written 40m ago, `/t/bnlqavl3a.output`'],
+  ['a command that wrote nothing', { id: 'b1', kind: 'command', label: 'make', firstSeenAt: 3840000, path: '/t/b1.output', size: 0, writtenAt: 3840000 }, '- command `b1`: make, pending 1m, output 0 B, last written 1m ago, `/t/b1.output`'],
+  ['a Monitor, spelled as the tool', { id: 'm1', kind: 'monitor', label: 'Monitor', firstSeenAt: 120000 }, '- Monitor `m1`: Monitor, pending 1h03m'],
+  ['an item with no label', { id: 'w1', kind: 'workflow', label: '', firstSeenAt: 0 }, '- workflow `w1`: your background work, pending 1h05m'],
+] as const)('the poke gives %s with its real id and only the facts known', (_, item, bullet) => {
+  expect(call(() => pokeMessage({ n: 3, max: 5, now: 3900000, context: 77733, compact: false, items: [item, agent] }))).toBe(pokeText('3/5, 78k tokens', `${bullet}\n- agent \`a46e2aabaedd0967e\`: Audit the release notes, pending 1h05m`));
 });
-test('the poke lists several items, one bullet each, with the Monitor kind spelled as the tool', () => {
-  const several = [
-    { id: 'a46e2aabaedd0967e', kind: 'agent', label: 'Audit', firstSeenAt: 0 }, { id: 'bnlqavl3a', kind: 'command', label: 'sleep 540', firstSeenAt: 60000 },
-    { id: 'm1', kind: 'monitor', label: 'Monitor', firstSeenAt: 120000 }, { id: 'w1', kind: 'workflow', label: 'Checks', firstSeenAt: 0 },
-  ];
-  expect(call(() => pokeMessage({ n: 3, max: 5, now: 3900000, compact: false, items: several }))).toBe(head.replace('1/4', '3/5') + [
-    '- agent `a46e2aabaedd0967e`: Audit, pending 1h05m', '- command `bnlqavl3a`: sleep 540, pending 1h04m', '- Monitor `m1`: Monitor, pending 1h03m', '- workflow `w1`: Checks, pending 1h05m',
-  ].join('\n') + tail);
-});
-test('the poke asks for a 1h compaction between the stale line and the reply line when it may', () => {
-  expect(call(() => pokeMessage({ n: 1, max: 4, now: 240000, compact: true, items: [{ id: 'a1', kind: 'agent', label: 'Audit', firstSeenAt: 0 }] })))
-    .toBe(head + '- agent `a1`: Audit, pending 4m' + tail.replace('now.\n', 'now.\nIf you will still be waiting at the next poke, call handoff_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.\n'));
+test('the poke asks for a 1h compaction before its closing line when it may', () => {
+  expect(call(() => pokeMessage({ n: 1, max: 4, now: 240000, context: 900, compact: true, items: [agent] }))).toBe(pokeText('1/4, 900 tokens', '- agent `a46e2aabaedd0967e`: Audit the release notes, pending 4m', true));
 });
 test.each([
   [['Read', POKE_COMPACT_TOOL], '5m', 'assumed', true], [[POKE_COMPACT_TOOL], '1h', 'env', false], [[POKE_COMPACT_TOOL], '5m', 'force-5m', false],

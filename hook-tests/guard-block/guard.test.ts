@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'claude-code/testing';
-import { cache, MIN, segment, START, world } from '../world.ts';
+import { describe, expect } from 'claude-code/testing';
+import { cache, MIN, segment, START, world, test } from '../world.ts';
 
 // Run by scripts/test-hook-variants.sh with the manifest defaults
 // resumeGuard=block, resumeGuardMinTokens=50k and resumeGuardPrice=3.

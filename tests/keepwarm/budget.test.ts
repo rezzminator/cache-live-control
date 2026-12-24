@@ -32,13 +32,13 @@ test('unsettled spend never becomes a realized saving estimate', () => {
   expect(closeLedger({ ledger, waitStartedAt: 0, originalExpiryAt: 300000, returnedAt: 400000, samePrefix: true, usage: { input_tokens: 100, output_tokens: 2, cache_read_input_tokens: 49000, cache_creation_input_tokens: 900 }, settled: false } as Parameters<typeof closeLedger>[0])).toMatchObject({ readPercent: 98, netSaved: null, reason: 'unknown' });
 });
 
-test('a first poke forecasts the conservative floor: read, written tail and poke, a thinking-sized reply', () => {
-  expect(call(() => pokeForecast({ context: 50552, tail: 807, previous: null }))).toBe(11969.2);
-  expect(call(() => pokeForecast({ context: 50000, tail: 0, previous: null }))).toBe(10300);
+test('a first poke forecasts the conservative floor: read, written tail and poke, the look at each item, the calls and reply of two requests', () => {
+  expect(call(() => pokeForecast({ context: 50552, tail: 807, items: 1, previous: null }))).toBe(21024.4);
+  expect(call(() => pokeForecast({ context: 50000, tail: 0, items: 3, previous: null }))).toBe(21300);
 });
 test('a later poke forecasts the observed spend of this thread\'s previous poke, never under the floor', () => {
-  expect(call(() => pokeForecast({ context: 50000, tail: 3, previous: 55064 }))).toBe(55064);
-  expect(call(() => pokeForecast({ context: 50000, tail: 3, previous: 6628.5 }))).toBe(10306);
+  expect(call(() => pokeForecast({ context: 50000, tail: 3, items: 1, previous: 55064 }))).toBe(55064);
+  expect(call(() => pokeForecast({ context: 50000, tail: 3, items: 1, previous: 6628.5 }))).toBe(19306);
 });
 test('a sub-agent poke adds the parent wake: its context read, notification and tail written, a reply', () => {
   expect(call(() => wakeForecast({ parentContext: 80000 }))).toBe(15300);

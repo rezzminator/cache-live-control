@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'claude-code/testing';
-import { AGENTS, cache, MAIN, MIN, segment, START, world } from '../world.ts';
+import type { AgentInfo } from 'claude-code';
+import { describe, expect } from 'claude-code/testing';
+import { AGENTS, cache, MAIN, MIN, segment, START, world, test } from '../world.ts';
 
 // Run by scripts/test-hook-variants.sh with the manifest defaults: every piece
 // starts off, and /cache sets each threshold live.
@@ -7,7 +8,7 @@ import { AGENTS, cache, MAIN, MIN, segment, START, world } from '../world.ts';
 const OFF = 'auto-raise off · resume-guard off · summaries on';
 const HEADERS = 'ANTHROPIC_CUSTOM_HEADERS';
 const HEADER = 'x-cache-live-control-summaries';
-const INFO = { description: 'd', type: 'general-purpose' } as const;
+const INFO = { description: 'd', type: 'general-purpose', kind: 'local_agent', taskStatus: 'running', label: 'd', startTime: 0, cwd: '/', tokenCount: 0, tokenSamples: [], hasRow: true } satisfies Partial<AgentInfo>;
 
 describe('everything starts off', () => {
   test('/cache shows every piece off, and a cold, large agent is resumed without a word', async ($, on) => {

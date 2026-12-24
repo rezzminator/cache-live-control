@@ -14,16 +14,20 @@ function register(on: On, options: PluginOptions) {
   on('session.end', ($, e, next) => keepwarmSessionEnd($, e, next, s));
   on('turn.step', async function* ($, e, next) { return yield* keepwarmTurnStep($, e, next, s); });
 }
-export const pokeText = (n: string, bullets: string, compact = false) => `Keep-warm poke ${n}: your prompt cache was about to expire, so this message keeps it warm while you wait on:\n${bullets}\nIf any of these is stale or was started by accident, stop it now.\n${compact ? 'If you will still be waiting at the next poke, call handoff_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.\n' : ''}Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.`;
+/** The poke whole: `head` is its count and size ("1/4, 50k tokens"), `bullets` its items. */
+export const pokeText = (head: string, bullets: string, compact = false) => `Keep-warm poke ${head}: your prompt cache was about to expire, so this turn keeps it warm. Check the health of what you wait on:\n${bullets}\nTake one cheap look per item, unless the facts above or an earlier poke already answer it: is it alive, moving and on the task you gave it? Read only the end of its file (\`tail -c 1500\`), never a whole output or transcript.\nHealthy: leave it alone. Stuck, failed, looping, off-task or pointless: act now (fix, message, restart or stop it) and say so. Start no new work and do not poll.\n${compact ? 'If you will still be waiting at the next poke, call handoff_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.\n' : ''}End with one line, the last thing your reader sees: what you wait on, its state and what it brings back. Where your own instructions fix how a waiting reply looks, they win.`;
 export class Harness {
   debug: string[] = []; now = 1792247410124; status: string | undefined; statuses: (string | undefined)[] = []; toasts: string[] = [];
-  handlers = new Map<string, { matcher: Record<string, unknown>; fn: Function }[]>();
+  handlers = new Map<string, { matcher: Record<string, unknown>; fn: Function; caught?: Function }[]>();
   timers: { at: number; interval: number; active: boolean; fn: () => unknown }[] = [];
   messages: { role: string; text: string; toolUses: unknown[] }[] = [];
   sends: { to: { agentId: string }; text: string }[] = []; sendImpl: ((input: any) => Promise<any>) | null = null;
-  submits: { text: string; asUser?: true }[] = []; submitImpl: ((input: any) => Promise<any>) | null = null; lists = 0; writes: string[] = []; paths: string[] = []; realRun = false; values = new Map<string, unknown>(); commands: unknown[] = [];
+  submits: { text: string; asUser?: true }[] = []; submitImpl: ((input: any) => Promise<any>) | null = null; placed: string[] | null = null; notes: string[] = []; noteAnswer: () => object = () => ({ message: {}, uuid: 'n' }); lists = 0; writes: string[] = []; paths: string[] = []; realRun = false; values = new Map<string, unknown>(); commands: unknown[] = [];
   draft = ''; id = 'session-1'; tools: string[] = []; toolsError: Error | null = null; env: Record<string, string> = {}; loadError: unknown;
   agents = [{ id: 'a', status: 'waiting' }]; writeError: Error | null = null; writeImpl: (() => Promise<void>) | null = null; storeError: Error | null = null;
+  /** The plugin's one store file as Claude Code locks it: while a write holds it, another writer is refused. */
+  storeLock: { held: boolean } | null = null; kept = new Map<string, { value: unknown; version: number }>(); files = new Map<string, { size: number; mtimeMs: number }>();
+  contextUsage: { tokens?: number; breakdown?: { totalTokens: number } } = {}; invalidated: string[] = [];
   pokeUsage = { input_tokens: 25, output_tokens: 3, cache_read_input_tokens: 49745, cache_creation_input_tokens: 807, model: 'claude-haiku-5-5' };
   engine: EngineInterface;
   constructor(options: PluginOptions = {}, env: Record<string, string> = {}) {
@@ -36,25 +40,34 @@ export class Harness {
       plugin: { root: '/test-plugin' }, process: { run: async (argv: string[]) => argv[0] === '/bin/sh' && argv[3] === 'plugin-log' ? this.pluginLog(argv) : { exitCode: 0, stdout: '', stderr: '' } },
       env: { get: async (name: string) => this.env[name] },
       // The plugin log reads its lock and stats its level files here, synchronously like the append itself: a path the test never wrote is missing.
-      fs: { read: async (path: string) => readFileSync(path, 'utf8'), stat: async (path: string) => ({ size: statSync(path).size }) },
+      fs: { read: async (path: string) => readFileSync(path, 'utf8'), stat: async (path: string) => this.files.get(path) ?? { size: statSync(path).size } },
       clock: { now: async () => this.now, after: (ms: number, fn: () => unknown) => timer(ms, fn, 0), every: (ms: number, fn: () => unknown) => timer(ms, fn, ms),
         sleep: (ms: number, options?: { signal?: AbortSignal }) => new Promise<void>((resolve, reject) => {
           const signal = options?.signal; if (signal?.aborted) { reject(signal.reason); return; }
           const t = timer(ms, resolve, 0); signal?.addEventListener('abort', () => { t.cancel(); reject(signal.reason); }, { once: true });
         }) },
       prompt: { read: async () => ({ text: this.draft }), submit: async (input: any) => { this.submits.push(input); return this.submitImpl ? this.submitImpl(input) : { text: input.text }; } },
-      session: { id: async () => this.id, messages: async () => this.messages, send: async (input: any) => { this.sends.push(input); return this.sendImpl ? this.sendImpl(input) : { isDelivered: true }; } },
+      session: { id: async () => this.id, messages: async () => this.messages, usage: async () => ({ context: { window: 200000, ...this.contextUsage } }), append: async (input: any) => { const answer = this.noteAnswer(); if (!('deny' in answer)) this.notes.push(input.message.content[0].text); return answer; }, send: async (input: any) => { this.sends.push(input); return this.sendImpl ? this.sendImpl(input) : { isDelivered: true }; } },
+      state: { get: async (ref: { plugin: string; key: string }) => this.kept.get(ref.plugin + '/' + ref.key) ?? { value: undefined, version: 0 }, set: async (ref: { plugin: string; key: string }, value: unknown) => { const key = ref.plugin + '/' + ref.key, version = (this.kept.get(key)?.version ?? 0) + 1; this.kept.set(key, { value: structuredClone(value), version }); return { ok: true, version }; } },
       agent: { list: async () => { this.lists++; return this.agents; } },
       tool: { list: async () => { if (this.toolsError) throw this.toolsError; return this.tools.map(name => ({ name, description: '' })); } },
-      store: { get: async (key: string) => { if (this.storeError) throw this.storeError; return this.values.get(key); }, set: async (key: string, value: unknown) => { if (this.storeError) throw this.storeError; this.values.set(key, value); }, keys: async () => { if (this.storeError) throw this.storeError; return [...this.values.keys()]; }, delete: async (key: string) => { if (this.storeError) throw this.storeError; this.values.delete(key); } },
+      store: { get: async (key: string) => { if (this.storeError) throw this.storeError; return this.values.get(key); }, set: async (key: string, value: unknown) => {
+        if (this.storeError) throw this.storeError;
+        if (this.storeLock?.held) throw new Error('Lock file is already being held');
+        if (this.storeLock) { this.storeLock.held = true; await new Promise<void>(resolve => { this.timers.push({ at: this.now + 5, fn: resolve, interval: 0, active: true }); }); this.storeLock.held = false; }
+        this.values.set(key, value);
+      }, keys: async () => { if (this.storeError) throw this.storeError; return [...this.values.keys()]; }, delete: async (key: string) => { if (this.storeError) throw this.storeError; this.values.delete(key); } },
       command: { register: (value: unknown) => this.commands.push(value) },
-      ui: { log: (text: string) => this.debug.push(text), status: (text: string | undefined) => { this.status = text; this.statuses.push(text); }, toast: (text: string) => this.toasts.push(text), invalidate: () => {},  },
+      ui: { log: (text: string) => this.debug.push(text), status: (text: string | undefined) => { this.status = text; this.statuses.push(text); }, toast: (text: string) => this.toasts.push(text), invalidate: (event: string) => { this.invalidated.push(event); },
+        // Rows only where a terminal draws them (`placed`); elsewhere a poke goes out as its whole text.
+        place: async ({ id }: { id: string }) => { if (!this.placed) return { isPlaced: false, reason: 'headless' }; this.placed.push(id); return { isPlaced: true, requestId: id }; } },
     } as unknown as EngineInterface;
     const on = ((event: string, ...args: unknown[]) => {
       const matcher = args.length > 1 ? args[0] as Record<string, unknown> : {};
       const fn = args.at(-1) as Function;
-      this.handlers.set(event, [...this.handlers.get(event) ?? [], { matcher, fn }]);
-      return { catch: () => {} };
+      const handler: { matcher: Record<string, unknown>; fn: Function; caught?: Function } = { matcher, fn };
+      this.handlers.set(event, [...this.handlers.get(event) ?? [], handler]);
+      return { catch: (caught: Function) => { handler.caught = caught; } };
     }) as unknown as On;
     try { register(on, options); } catch (error) { this.loadError = String(error); }
   }
@@ -69,9 +82,11 @@ export class Harness {
   }
   async emit(event: string, input: any = {}, result: any = {}) {
     let forwarded: unknown;
-    for (const { matcher, fn } of this.handlers.get(event) ?? []) {
+    for (const { matcher, fn, caught } of this.handlers.get(event) ?? []) {
       if (!Object.entries(matcher).every(([key, value]) => input[key] === value)) continue;
-      forwarded = await fn(this.engine, input, async (e: unknown) => { forwarded = e; return result; });
+      const next = async (e: unknown) => { forwarded = e; return result; };
+      try { forwarded = await fn(this.engine, input, next); }
+      catch (error) { if (!caught) throw error; forwarded = await caught(this.engine, input, Object.assign(next, { error: { kind: 'throw', message: (error as Error).message } })); }
     }
     // The rows the hook queued are written off its path, as Claude Code runs them: let those writes land.
     await this.settle();
@@ -87,7 +102,7 @@ export class Harness {
   async start() { await this.emit('session.start', { cwd: '.', surface: 'terminal', isInteractive: true }); }
   async stop(tasks: unknown = [{ id: 'a', type: 'subagent', status: 'running', description: 'Audit sk-test-123' }]) { return this.emit('classic.Stop', { background_tasks: tasks }); }
   async agentWait(id = 'sub', own = true, read?: number) {
-    this.agents.push({ id, status: 'waiting' }); await this.emit('turn.start', { agentId: id, turnId: id, text: 'Do work' });
+    this.agents.push({ id, status: 'waiting', description: 'Worker' } as any); await this.emit('turn.start', { agentId: id, turnId: id, text: 'Do work' });
     await this.step(read ? { input_tokens: 2, output_tokens: 807, cache_read_input_tokens: read, cache_creation_input_tokens: 793, model: 'claude-haiku-5-5' } : undefined, id, id);
     if (own) await this.emit('tool.call', { agentId: id, tool: 'Bash', command: 'sleep 540', run_in_background: true, tool_use_id: 'tool-' + id }, { result: { backgroundTaskId: 'work-' + id } });
     await this.emit('classic.SubagentStop', { agent_id: id, background_tasks: [{ id: 'work-' + id, type: 'shell', status: 'running', description: 'Work', command: 'sleep 540' }] });

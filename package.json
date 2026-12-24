@@ -1,12 +1,12 @@
 {
   "name": "cache-live-control",
-  "version": "0.11.7",
+  "version": "0.12.0",
   "private": true,
   "description": "Change the prompt-cache TTL (5m, 1h or automatic) of one Claude Code chat with /cache: instantly, with no model turn, for the main chat, its sub-agents or both, and keep its background waits warm with visible pokes before the cache expires.",
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "scripts": {
     "test": "vitest run --dir tests && npm run test:hooks",
@@ -20,9 +20,9 @@
     "live:keepwarm": "scripts/keepwarm-live-proof.sh"
   },
   "devDependencies": {
-    "@types/node": "22.20.5",
-    "typescript": "5.9.3",
-    "vitest": "4.1.11"
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
   },
   "keywords": [
     "claude-code",

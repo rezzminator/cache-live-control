@@ -2,6 +2,25 @@
 
 Every release of cache-live-control. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `cache-live-control--v<version>`, with a GitHub release carrying the section below.
 
+## [0.12.0] — 2026-12-24
+
+### Added
+
+- Keep-warm shows itself: a line above the prompt while the chat waits, with the time to the next poke or, in plain words, why this wait is not kept warm (option `keepwarmLine`, on by default); each poke and `/keepwarm` are drawn as cards.
+
+### Changed
+
+- A keep-warm poke now has the model check the health of what it waits on: each item comes with its status, last activity and output file, the model takes one cheap look, acts only on what is stuck, failed or off-task, and closes with one line. The budget counts what that check costs.
+- A main-chat poke shows as its card and one line; its full text goes to the model as the plugin's note in the same request.
+- `/keepwarm on|off` holds through a plugin reload.
+- Development: the tests carry no time limit and judge no elapsed time, so a slow machine no longer fails them; `vitest` 5.1.2, TypeScript 7.1.2, Claude Code plugin types 2.1.340, and Node 22.12 or newer to run them.
+
+### Fixed
+
+- Keep-warm now covers every wait. A chat or sub-agent that compacted at the end of its turn was never kept warm, nor was one whose last step reported no token counts, one whose prompt was typed over a running poke, one that compacted or switched model while waiting, or one left waiting by an interrupted turn. A wait that cannot be protected says why.
+- Many chats saving at once no longer lose keep-warm's saved state to the plugin store's lock, and a plugin reload resumes a wait on commands, Monitors and sub-agents too, with its poke count and spend, also when it lands in a running turn or a poke's own turn.
+- A prompt another plugin refuses no longer ends the wait it met, and a sub-agent whose poke turn runs past ten minutes stays covered.
+
 ## [0.11.7] — 2026-12-22
 
 ### Fixed

@@ -5,9 +5,9 @@
 **Change the prompt-cache TTL of one Claude Code chat, instantly, with no model turn: `/cache 5m`, `/cache main 1h`, `/cache 1h agents`, words in any order, for the main chat, its sub-agents or both, with a one-line warning when a switch touches a warm cache.**
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757)](https://docs.claude.com/en/docs/claude-code/plugins)
-[![Version](https://img.shields.io/badge/version-0.11.7-blue)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.12.0-blue)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
-[![Tests](https://img.shields.io/badge/tests-827%20passing-brightgreen)](#development)
+[![Tests](https://img.shields.io/badge/tests-883%20passing-brightgreen)](#development)
 [![Built with Professor](https://img.shields.io/badge/built%20with-Professor-8A2BE2)](https://github.com/rezzminator/professor)
 
 </div>
@@ -54,7 +54,7 @@ environment variables and settings read at launch.
   request itself; fork mode and background sub-agents are untouched.
 - 🧭 **Status with sources.** `/cache` alone shows each TTL, where it
   comes from and whether its cache is warm, and warns when `FORCE_PROMPT_CACHING_5M` overrides everything.
-- ♨️ **Keep-warm, for waits.** While a chat or sub-agent waits on background work, it submits a visible, capped, budgeted poke before the cache lapses; `/keepwarm` controls it for this chat ([Keep-warm](#keep-warm)).
+- ♨️ **Keep-warm, for waits.** While a chat or sub-agent waits on background work, it submits a visible, capped, budgeted poke before the cache lapses, which has the model check the health of what it waits on; a line above the prompt shows the time to the next poke, or why the wait is not kept warm; `/keepwarm` controls it for this chat ([Keep-warm](#keep-warm)).
 - 🔒 **This chat only.** Nothing is written to a settings file; another chat,
   or the next session, is untouched.
 
@@ -65,7 +65,7 @@ environment variables and settings read at launch.
 export CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1
 
 # 2. Install
-claude plugin marketplace add rezzminator/cache-live-control
+claude plugin marketplace add rezzminator/professor
 claude plugin install cache-live-control@professor
 ```
 
@@ -233,6 +233,7 @@ ignores options under any other key.
 | `keepwarmMaxPokes` | `CACHE_LIVE_CONTROL_KEEPWARM_MAX_POKES` | `4` | Keep-warm: pokes per thread (the main chat, or one sub-agent) while its sorted set of pending ids is unchanged and nothing else happens; an integer of at least 1. |
 | `keepwarmSubagents` | `CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENTS` | `true` | Keep-warm: poke waiting sub-agents in independent episodes; each poke also wakes the spawning parent for one real turn, which the forecast counts. Off leaves the main-chat path unchanged. |
 | `keepwarmSubagentMinContext` | `CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENT_MIN_CONTEXT` | `100000` | Keep-warm: the smallest sub-agent context in tokens worth a poke and its parent wake. |
+| `keepwarmLine` | `CACHE_LIVE_CONTROL_KEEPWARM_LINE` | `true` | Keep-warm: the one line above the prompt while a wait stands: the time to the next poke, or why this wait is not kept warm. Off, `/keepwarm` still shows it. |
 | (none; not a `/config` option) | `CACHE_LIVE_CONTROL_KEEPWARM_STATE_DIR` | `${XDG_STATE_HOME:-$HOME/.local/state}/cache-live-control/keepwarm/sessions` | Keep-warm: the directory of the session state JSON a status line reads (an absolute path, [below](#session-state-json)). Blank is absent. |
 
 Every option is also read from the environment variable in its row, so one
@@ -479,41 +480,52 @@ the piece off.
 
 ## Keep-warm
 
-Keeps Claude Code prompt caches warm during background waits with visible pokes, for the main chat and waiting sub-agents, capped per wait and each under its own rewrite-saving budget. It is the standalone keep-warm plugin folded into this one, `/keepwarm` its command; two behaviours changed in the fold: a compaction inside a poke's own turn no longer ends the wait (§ What it does), and the poke's last line asks for one line saying what the chat waits on (§ The poke). It is built against the plugin types of Claude Code 2.1.302 and needs a release with function hooks (`CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1`); function hooks are early access and may change between releases.
+Keeps Claude Code prompt caches warm during background waits with visible pokes, for the main chat and waiting sub-agents, capped per wait and each under its own rewrite-saving budget. It is the standalone keep-warm plugin folded into this one, `/keepwarm` its command; a compaction no longer ends a wait (§ What it does), and the poke asks for a health check of what the chat waits on (§ The poke). It is built against the plugin types of Claude Code 2.1.302 and needs a release with function hooks (`CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1`); function hooks are early access and may change between releases.
 
 ### What it does
 
 Claude Code caches the prompt for 5 minutes or 1 hour. A chat that waits on a long background agent or command goes idle, the cache lapses, and the next request writes the whole context again.
 
-When the main chat ends a turn with tracked work pending, keep-warm arms one timer for 80% of the cache lifetime after the last request was sent. When it fires and the chat is still idle and still waiting, the plugin submits a poke into the chat through `$.prompt.submit`: a real prompt, shown in the transcript, which the model answers in one real turn at the chat's model and effort, thinking included. That request reads the cached prefix and so refreshes it. The poke turn re-anchors the timer, and the wait goes on.
+When the main chat ends a turn with tracked work pending, keep-warm arms one timer for 80% of the cache lifetime after the last request was sent. When it fires and the chat is still idle and still waiting, the plugin submits a poke into the chat through `$.prompt.submit`: a real prompt, shown in the transcript, which the model answers in one real turn at the chat's model and effort, thinking included: it checks each waited item and closes with one line. Its first request reads the cached prefix and so refreshes it. The poke turn re-anchors the timer, and the wait goes on.
 
-It waits on four kinds of tracked work: agents, commands, Monitors and workflows. At most `keepwarmMaxPokes` pokes (default 4) go to one wait while its pending items stay the same and nothing else happens; real activity (your prompt, a real turn, an item finishing, a new item) starts a fresh count, so a chat that lives for days gets fresh pokes for each later wait. A completion notification or your prompt ends the episode before another poke can fire. A main-chat compaction ends the episode too, unless it runs inside a poke's own turn (Claude Code's automatic compaction before the poke's request): that episode keeps its poke count and spend, and its protected prefix, so its allowance, is retaken from the poke's first request after the compaction. A `precompute` compaction ends nothing, and a sub-agent's own compaction ends only that agent's episode.
+It waits on four kinds of tracked work: agents, commands, Monitors and workflows. At most `keepwarmMaxPokes` pokes (default 4) go to one wait while its pending items stay the same and nothing else happens; real activity (your prompt, a real turn, an item finishing, a new item) starts a fresh count, so a chat that lives for days gets fresh pokes for each later wait. A completion notification or your prompt ends the episode before another poke can fire.
 
-A plugin reload (`/reload-plugins`, an update) restarts keep-warm mid-wait with no Stop to come while the chat sits idle. At that session start it restores the last send anchor and, when that anchor belongs to this session and keep-warm is on, rediscovers the wait from Claude Code's agent list: each agent the main loop spawned that is still pending, running or waiting (a subagent, never a teammate) becomes a waiting item, pending since that agent started, and the poke is armed as that wait's Stop armed it, at the TTL the anchor had observed when no variable names one, its poke count starting over. With no restored anchor, keep-warm off or no such agent, nothing is armed and one `reseed-skipped` debug row says why. A rediscovered wait is claimed in the session's state, and the copy loaded before the reload, whose timer can outlive it, sends no poke for a claimed wait and logs one `superseded` debug row instead, so the chat gets one poke per round, not two.
+A compaction does not end a wait. The system prompt and tools stay cached from the last real request, and the compacted conversation has to be written once by whichever request comes next, so a wait after a compaction (one that ended the turn, one typed with `/compact` while the chat waits, one inside a poke's own turn) is armed like any other, timed from that last real request. Its size is what the compaction counted or, for the main chat, Claude Code's own breakdown of the context where that is larger; with neither, the last real size less the text the compaction took out, at four characters a token. A compaction refused or failed changes nothing, and a compaction of one thread leaves every other thread's wait alone.
+
+The timer is based on the last request that reported counts. A step that reports none (a turn another plugin answered, a stub reply) leaves that base standing; with no base yet, the size is what Claude Code last measured. When there is still none, or the last response used no cache, or the model was switched mid-wait, the wait is shown as not kept warm with that reason: it is never dropped silently. A turn you interrupt, or one an API error ends, runs no Stop: a sub-agent it leaves running is found in Claude Code's agent list and waited on all the same.
+
+A plugin reload (`/reload-plugins`, an update) restarts keep-warm mid-wait with no Stop to come while the chat sits idle. The waits are kept in the session's own state, which outlives a reload and not a restart: the main chat's and each sub-agent's items, commands and Monitors included, with their pending times, poke counts, spend and the `/keepwarm` override. At the session start after the reload every kept item Claude Code's agent list does not call ended is waited on again, with any other agent the main loop spawned that still runs, and each poke is armed for the time it had. With nothing kept (an update from a release that kept none) the running agents alone are found, off the anchor in the plugin's store, their poke count starting over; a turn still running arms the main chat's wait when it ends, its poke count and spend kept, a poke's own turn included; an agent list that cannot be read ends no kept item. With no anchor either, keep-warm off or nothing pending, nothing is armed; these and the running turn each leave one `reseed-skipped` debug row that says why. The new copy claims the wait in the plugin's store, and the copy loaded before the reload, whose timer can outlive it, sends no poke for a claimed wait and logs one `superseded` debug row instead, so the chat gets one poke per round, not two.
 
 Waiting sub-agents (`keepwarmSubagents`, on by default) have independent episodes, timers, budgets and poke counts: after an agent ends a turn with its own attributable background work pending, the same poke goes to the agent itself. The plugin re-checks the native roster immediately before sending and addresses only `waiting` agents, never finished, idle, failed or killed agents. Main-chat turns do not cancel an agent's episode. Each sub-agent poke makes Claude Code hand the spawning parent (the main chat or a nested agent) an interim task-notification, which starts one real parent turn per poke; the budget forecast counts that parent wake, and the plugin never filters it.
 
 ### The poke
 
-The main chat and sub-agents get the same message, one bullet per pending item:
+The main chat and sub-agents get the same message, one bullet per pending item. In the main chat the transcript shows a card and a one-line prompt, and the full message reaches the model as that prompt's note; when the note cannot be placed, the full message is sent as the prompt itself:
 
 ```text
-Keep-warm poke 2/4: your prompt cache was about to expire, so this message keeps it warm while you wait on:
-- agent `a1b2c3d4`: Audit the release notes, pending 8m
-- command `b5e6f7a8`: npm run build, pending 3m
-If any of these is stale or was started by accident, stop it now.
-Otherwise reply with one line and nothing else, saying what you are waiting on and what it will bring back: this turn only keeps the cache warm, the plugin reads nothing from your reply, and that line is the last thing your reader sees.
+Keep-warm poke 2/4, 78k tokens: your prompt cache was about to expire, so this turn keeps it warm. Check the health of what you wait on:
+- agent `a1b2c3d4`: Audit the release notes, pending 52m, running, last active 2m ago, `/tmp/…/tasks/a1b2c3d4.output`
+- command `b5e6f7a8`: npm run build, pending 48m, output 12 KB, last written 40m ago, `/tmp/…/tasks/b5e6f7a8.output`
+Take one cheap look per item, unless the facts above or an earlier poke already answer it: is it alive, moving and on the task you gave it? Read only the end of its file (`tail -c 1500`), never a whole output or transcript.
+Healthy: leave it alone. Stuck, failed, looping, off-task or pointless: act now (fix, message, restart or stop it) and say so. Start no new work and do not poll.
+End with one line, the last thing your reader sees: what you wait on, its state and what it brings back. Where your own instructions fix how a waiting reply looks, they win.
 ```
 
-The kind is `agent`, `command`, `Monitor` or `workflow`; the id is the real task id Claude Code reports, so the model can stop that item. The label is sanitized to 40 characters (plus an ellipsis), with `your background work` when unknown; the elapsed time counts from the item's first sighting.
+The kind is `agent`, `command`, `Monitor` or `workflow`; the id is the real task id Claude Code reports, so the model can stop that item. The label is sanitized to 40 characters (plus an ellipsis), with `your background work` when unknown. The rest of a bullet is what the plugin learned without the model, each fact left out when it cannot be read:
 
-The main chat's poke adds one line between the stale line and the reply line when the handoff-compaction plugin's tool `mcp__handoff-compaction__handoff_compaction` is in the chat's tool list at the poke and the main chat's cache is not already 1h (the TTL keep-warm times the wait by) nor pinned to 5m by `FORCE_PROMPT_CACHING_5M`:
+- the time since the item was first seen pending;
+- for an agent, its status in Claude Code's list, when it last acted (its last request or tool call, or the last write of its transcript) and its transcript file;
+- for a command, its output file with that file's size and last write.
+
+So a healthy wait mostly costs a glance, and a stuck one is seen: the model looks at the end of a file, never the whole of it, leaves what is healthy alone, and fixes, messages, restarts or stops what is not. A chat or project whose own instructions fix how a waiting reply looks keeps that form.
+
+The main chat's poke adds one line before the last line when the handoff-compaction plugin's tool `mcp__handoff-compaction__handoff_compaction` is in the chat's tool list at the poke and the main chat's cache is not already 1h (the TTL keep-warm times the wait by) nor pinned to 5m by `FORCE_PROMPT_CACHING_5M`:
 
 ```text
 If you will still be waiting at the next poke, call handoff_compaction with cache_1h: true before your line: the compaction rewrites the cache anyway, and the new cache lasts an hour instead of five minutes.
 ```
 
-A compaction rewrites the cache anyway, and handoff-compaction's `cache_1h` compaction sets `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`, so a wait that outlasts the next poke costs one rewrite instead of a poke every few minutes. Keep-warm reads Claude Code's TTL variables again at the poke turn's Stop, so the next poke is timed off the 1h lifetime, and the compaction inside the poke turn keeps the episode as above. The tool name is the only contract with handoff-compaction. A sub-agent's poke never carries the line. A failed tool list sends the poke without it and logs one `tool-list-failed` warning.
+A compaction rewrites the cache anyway, and handoff-compaction's `cache_1h` compaction sets `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`, so a wait that outlasts the next poke costs one rewrite instead of a poke every few minutes. Keep-warm reads Claude Code's TTL variables again at each request, so the next poke is timed off the 1h lifetime, and the compaction inside the poke turn keeps the episode as above. The tool name is the only contract with handoff-compaction. A sub-agent's poke never carries the line. A failed tool list sends the poke without it and logs one `tool-list-failed` warning.
 
 A poke is a real turn, so it costs what a turn costs at the chat's effort, and other plugins see it: it passes through their prompt and turn hooks with `origin` `{ kind: 'plugin', name: 'cache-live-control' }`, and an effort planner can change the poke turn's effort. The poke and its own reply are not activity: they neither end the wait nor reset its count.
 
@@ -523,12 +535,12 @@ A poke is a real turn, so it costs what a turn costs at the chat's effort, and o
 
 | Form | Effect |
 | --- | --- |
-| `/keepwarm` | Print the state: on or off and whether that is the launch default or the override, the current wait, the latest decision (a reached cap as `poke limit reached 4/4`), actual spend against the allowance, and live sub-agent count, labels, pokes and spend |
+| `/keepwarm` | Show the state, drawn as a card (§ The look) and as text where a card cannot be drawn: on or off and whether that is the launch default or the override, the current wait, the latest decision (a reached cap as `poke limit reached 4/4`), actual spend against the allowance, and live sub-agent count, labels, pokes and spend |
 | `/keepwarm status` | Same as no argument |
 | `/keepwarm on` | Override a disabled launch default; a wait already standing is armed at once |
 | `/keepwarm off` | Cancel all main and sub-agent timers and end their episodes; a poke already submitted still accounts its usage but cannot re-arm |
 
-Any other argument prints the usage and changes nothing. A new session or `/clear` resets the override to the launch default (`keepwarm`).
+Any other argument prints the usage and changes nothing. A plugin reload keeps the override; a new session or `/clear` resets it to the launch default (`keepwarm`).
 
 ### Session state JSON
 
@@ -579,14 +591,22 @@ Every timer fire is a decision made by one pure function; each outcome (poke, sk
 - when the forecast saving is marginal, or the budget is spent (§ Budget and ledger);
 - after a poke failed (Claude Code dropped or refused it, or its turn failed), with no retry.
 
-The anchor for the timer is the last main request that read or wrote the cache; a response with no cache use invalidates earlier warmth instead of renewing it. The timer fires at 80% of the lifetime after that anchor; a candidate at or after the anchor plus the lifetime minus 15 seconds is refused as `expiry-safety`, and a fully expired cache as `cache-cold`.
+The anchor for the timer is the last request of that thread that read or wrote the cache, at the lifetime it asked for; a response whose counts show no cache use invalidates earlier warmth instead of renewing it, and one with no counts at all changes nothing. The timer fires at 80% of the lifetime after that anchor; a candidate at or after the anchor plus the lifetime minus 15 seconds is refused as `expiry-safety`, and a fully expired cache as `cache-cold`.
+
+### The look
+
+Everything is drawn with Claude Code's own elements in the theme's colours; each mark also differs by shape, so it reads in a terminal without colour. What cannot be drawn (an error, a pane under 24 columns) shows as plain text, and an error is one `draw-failed` warning row in the log.
+
+- **The line above the prompt**, one row while a wait stands and nothing otherwise: `◆ kept warm ━━━━━╌╌╌ next poke 43m · 0/4 pokes · 78k tokens · npm test +1`, its right end giving way first in a narrow pane. A wait that is not protected says so and why: `◇ not kept warm · only 12k tokens, cheap to rebuild`, `◇ not kept warm · all 4 pokes are used`, `◇ not kept warm · the cache has already expired`. In a sub-agent's view it is that agent's own wait. It is redrawn when its words change, looked at every 15 seconds while a poke is armed and never otherwise. The option `keepwarmLine` takes it away.
+- **A poke in the transcript** is a card: poke n of max, the tokens kept warm, and one row per item with its pending time and facts. `●` acted or wrote within 15 minutes, `◐` has been quiet for longer, `○` nothing is known or it waits on its own work. Under it stands the one line that starts the turn, `Keep-warm poke 2/4: check what you wait on, as its note says.`; the full text (§ The poke) goes to the model as this plugin's note in the same request, and is in the transcript file. The card is a row the plugin places itself, since Claude Code never lets a plugin draw the row of a prompt that plugin sent. Where no such row can be placed (a session without a terminal, an older Claude Code, a refused note) the poke is its whole text as a prompt, as it is in a sub-agent's transcript. A card lasts as long as the session's process: after a `--resume` the one line is left.
+- **`/keepwarm`** is a card of the same look: the state, the countdown, the waited items, the waiting sub-agents, the spend and every problem.
 
 ### Status line
 
-The plugin paints the line under the prompt only for a problem: a bad option or TTL variable, a relative state directory, or a failed log write, such as `bad options: CACHE_LIVE_CONTROL_KEEPWARM_MAX_POKES`; a wait paints nothing. A status line shows warming from the session state JSON (§ Session state JSON). `/keepwarm status` gives the whole state in words, its reason code in brackets:
+The plugin paints the line under the prompt only for a problem: a bad option or TTL variable, a relative state directory, or a failed log write, such as `bad options: CACHE_LIVE_CONTROL_KEEPWARM_MAX_POKES`; a wait paints nothing there. A status line shows warming from the session state JSON (§ Session state JSON). `/keepwarm status` gives the whole state in words, its reason code in brackets:
 
 - Warming: `warming [eligible]`, with the first waiting item, `+1 more`, and the elapsed time (`9m`, `1h05m`).
-- Not warming: `not warming: context too small`, `not warming: no main request seen since the plugin loaded`, `not warming: 1h refresh unproven`.
+- Not warming: `not warming: context too small`, `not warming: cache size unknown ({why})`, `not warming: 1h refresh unproven`.
 - Stopped: `stopped: poke limit reached 4/4` · `stopped: next warm exceeds budget` · `stopped: work ended` · `stopped: poke failed ({cause})` · `stopped: timer failed ({message})` · `stopped: this Claude Code gives the Stop hook no background_tasks`.
 - Log: `keep-warm: plugin log {directory} failed 3 times in a row: {message}; {n} rows are kept for the next write`, `keep-warm: plugin log {directory} failed: {message}; {n} unwritten rows were dropped past the 2000-row hold, {n} kept for the next write` or `keep-warm: plugin log off: no PLUGIN_LOG_DIR and no HOME`, shown once per failing streak, at its third failed write in a row or its first dropped row, and re-armed by the next successful write; warming continues. Only an error reaches the screen.
 
@@ -594,13 +614,13 @@ Labels (an agent's description, a command line) are sanitized to 40 characters p
 
 ### Configuration
 
-Five options, `keepwarm`, `keepwarmMinContext`, `keepwarmMaxPokes`, `keepwarmSubagents` and `keepwarmSubagentMinContext`, set in the plugin's `/config` page or by variable; their rows are in § Configuration above.
+Six options, `keepwarm`, `keepwarmMinContext`, `keepwarmMaxPokes`, `keepwarmSubagents`, `keepwarmSubagentMinContext` and `keepwarmLine`, set in the plugin's `/config` page or by variable; their rows are in § Configuration above.
 
 Precedence is variable, then option, then default. A blank variable is absent; booleans read `1`, `0`, `true` or `false` in any case; `keepwarmMaxPokes` reads a whole number of at least 1. A bad variable or option is named in the status and the default applies, never the configured option. The log never contains a label, command or description.
 
 The decision log is on by default and has no option or plugin variable: it writes under `$PLUGIN_LOG_DIR/cache-live-control` when `PLUGIN_LOG_DIR` is set, else `~/.local/state/cache-live-control/logs` (the plugin's own log directory, shared with the TTL control; keep-warm rows carry `plugin: "keep-warm"`), and is off, said once, when neither resolves. It appends one JSON row per decision to `errors.jsonl` (a failed poke, timer, inventory or store write), `warnings.jsonl` or `info.jsonl` (every other decision; a step, cancel or nothing-pending decision with no wait or poke standing changes nothing and is not written, and a skipped compaction is written once a session) or `debug.jsonl` (the load row, and a reload's `reseed-skipped` row), the directory `0700` and the files `0600`, written through `$.process.run` because Claude Code's file write replaces a whole file. A row's keys are `ts`, `plugin`, `version` (the plugin release that wrote it), `level`, `event`, `msg`, `where`, `session` and `detail`, at most 4096 bytes; `detail` is the metadata row the plugin used to write (event, epoch, items, ttl, context, spent, reason, pokes, usage, ledger, session ledger). A level file past 20 MiB moves to `{file}.1`, older generations shifting up to `.5`, and a `log-capped` row goes to `warnings.jsonl`. A failed write keeps its rows, up to 2,000, for the next write; past that the oldest go, and the next successful write logs a `plugin-log-rows-dropped` error row counting them. Writers share a lock in the log directory, waited on up to 10 seconds. The screen shows an error and one line per failing streak; every other row stays in its file. A directory that other users can write still leaves a gap between check and write.
 
-Persistence keeps one snapshot per Claude Code process (`session:{session id}:{instance}`) of the last-use anchor and the numeric ledger, with its save time. A resumed session restores the newest valid snapshot for its own session id. Snapshots older than seven days by their save time are deleted when a session starts, valid or not; one this version cannot read (another version, a damaged record) stays until then, one with no save time stays, and one of the session's own id is shown as `resume refused (invalid-record)`. A snapshot never restores the `/keepwarm` override, a timer, an admission or a grant. The plugin store is one JSON file shared by all processes; how concurrent writes from two processes interleave is unmeasured.
+Persistence keeps one snapshot per Claude Code process (`session:{session id}:{instance}`) of the last-use anchor and the numeric ledger, with its save time. A resumed session restores the newest valid snapshot for its own session id. Snapshots older than seven days by their save time are deleted when a session starts, valid or not; one this version cannot read (another version, a damaged record) stays until then, one with no save time stays, and one of the session's own id is shown as `resume refused (invalid-record)`. A snapshot never restores the `/keepwarm` override, a timer, an admission or a grant. The plugin store is one JSON file with one lock shared by all processes: a write the lock refuses is tried again off the hook's path, up to 12 times over some 15 seconds and spread at random, the newest snapshot replacing one still waiting; one refused to the end is a `store-write-failed` error and goes out with the next save.
 
 ### TTL resolution
 
@@ -622,15 +642,16 @@ One producer owns the arithmetic. Costs are input-token equivalents (read 0.1, c
 
 - Saved by one avoided rewrite: `context × (write − 0.1)`.
 - Spent by a poke, from its own turn's usage: `read × 0.1 + creation × 2.0 + input × 1 + output × 5`, charged once at `turn.complete`, thinking and every request of the turn included.
-- Forecast of the next poke: the actual spend of this thread's previous poke, never under a floor of `context × 0.1 + (tail + 150) × 2.0 + 1000 × 5` (the context read, the last response's `tail` and the poke written, a 1,000-token reply).
+- Forecast of the next poke: the actual spend of this thread's previous poke, never under a floor of `context × 0.2 + (tail + 400 + 500 × items) × 2.0 + 1500 × 5`: one health check, that is the context read by two requests (the look, then the line), the last response's `tail`, the poke and each item's bullet and look written, and 1,500 tokens of calls and reply.
+- The first poke after a compaction writes the compacted conversation, which your next request would have written anyway. That write is not charged to the wait, so it stops no poke; the closing net subtracts it, at the write price of the cache's lifetime.
 - A sub-agent poke adds its parent wake to the forecast and, once sent, to the spend: `parent context × 0.1 + (150 + 1000) × 2.0 + 1000 × 5`, the parent's last known context standing in for it.
 - A poke is allowed while `spent + forecast ≤ saved` and `saved − spent − forecast ≥ 0.1 × forecast`, so a poke whose saving is marginal is declined.
 
 Worked example, a 5m cache on Haiku with a 50,552-token context, a 3-token tail and pokes whose turns read 49,745 tokens, wrote 807, took 25 plain input tokens and produced 3 output tokens:
 
 - One rewrite saved: 58,134.8.
-- Every poke: forecast 10,361.2 (the floor, above the 6,628.5 a poke spent), actual spend 6,628.5.
-- The default cap of 4 ends the wait first; on budget alone the ninth would reach 63,389.2, above 58,134.8, and is refused.
+- Every poke: forecast 19,416.4 (the floor, above the 6,628.5 such a poke spent), actual spend 6,628.5.
+- The default cap of 4 ends the wait first; on budget alone the seventh would reach 59,187.4, above 58,134.8, and is refused.
 - The same wait in a sub-agent whose parent holds 50,552 tokens adds 12,355.2 per poke for the parent wake.
 
 Each sub-agent uses the same ledger arithmetic independently. Claude Code 2.1.302 skips this plugin's start and step hooks for the plugin's own native send, so a sub-agent poke is charged and re-anchored only after the actual `turn.complete` and an exact own receipt in `session.messages` (a raw message or a measured coordinator envelope) are verified. A cold poke or unknown usage ends the episode rather than claiming cache protection.
@@ -641,16 +662,16 @@ The budget is an admission forecast plus actual accounting, not a hard realized-
 
 ### Limits
 
-- No hang detection. Claude Code exposes no activity time for a task, so a pending item is never declared hung; each poke lists it with its elapsed time and asks the model to stop it if it is stale, and the cap bounds an unchanged wait.
+- The plugin does not judge an item hung. It gives the model the ages it can read, and the model's look decides; an item with nothing readable (a Monitor, a command whose output file is gone) is listed with its pending time alone.
 - A poke is visible and real. It adds a prompt and a reply to the transcript, which compaction later carries, and costs a real turn at the chat's effort; the forecast learns from the previous poke, but an admitted poke has no output cap.
-- Sub-agent poking reaches only idle loops held on attributable pending background work. A foreground tool call cannot be poked. Ownership comes from that agent's successful background tool results or native child-parent links, not the session-wide Stop task list. Missing attribution refuses the poke. A native send queues a message, not a guaranteed model response; a poke not settled within one minute stops that episode.
+- Sub-agent poking reaches only idle loops held on attributable pending background work. A foreground tool call cannot be poked. Ownership comes from that agent's successful background tool results or native child-parent links, not the session-wide Stop task list. Missing attribution refuses the poke. A native send queues a message, not a guaranteed model response; a poke not settled within ten minutes stops that episode.
 - The parent wake is accepted. Each sub-agent poke makes Claude Code send the spawning parent, main chat or nested agent, an interim task-notification, which starts one real parent turn; the forecast counts it, and every native delivery is preserved. The parent sees every sub-agent poke. The 100,000-token `keepwarmSubagentMinContext` keeps it to agents whose rewrite outweighs that turn.
 - No wait on the user. Only tracked background work is kept warm.
 - 1h: the decision admits a 1h cache (`WARM_1H`). A request at 80% of the 1h lifetime refreshing the entry was measured on Claude Code 2.1.302 (a 4,017-second wait held by one such request) and again on 2.1.316 (a 4,044-second wait whose return read 98.4% from cache); a 1h wait carried by a poke is not yet live-measured. A failed `ttl-1h` rerun turns 1h poking off, and a 1h episode then shows `not warming: 1h refresh unproven`.
 - A plugin reload rewrites the cached prefix. When a plugin reloads mid-wait (observed after an installed plugin was updated), Claude Code re-renders the environment block near the start of every request (measured on 2.1.302: 48,126 to 49,901 characters), so the cache is lost for the chat and the poke alike; the poke then pays the rewrite, and the ledger accounts it.
 - Unknown wake behaviour. Claude Code gives a task no expected return time and no flag saying whether it can wake the chat; the plugin treats the four known kinds as waking and refuses the rest.
 - A shell or Monitor killed from the UI while the chat is idle may send no notification; its item is listed in each poke, where the model can see it, until the cap or the budget ends the wait.
-- A reload rediscovers only the main chat's own agents: Claude Code lists no background shells or Monitors to a plugin, and a sub-agent's own wait is not rediscovered either; they return to the wait at the main chat's next Stop.
+- A restart of Claude Code keeps no wait: its background work died with it. A reload that kept nothing finds only the main chat's own agents, since Claude Code lists no background shells or Monitors to a plugin; the rest returns at the main chat's next Stop, as it does after an interrupted turn.
 - Poke counts live in memory per thread: a restarted Claude Code process starts every count over, as its background work died with it.
 - Managed organizations: a Claude Code managed by an organization skips a user-installed plugin's `classic.Stop`, `session.compact` and `classic.PostModelSwitch` hooks unless the organization lists the plugin, so poking and episode ends do not run there.
 - The live lanes are exercised on Linux only; macOS and Windows are untested.
@@ -659,7 +680,7 @@ The budget is an admission forecast plus actual accounting, not a hard realized-
 
 ```sh
 npm run live:keepwarm -- --lane state --cwd <trusted-dir> --output <outside-repo-path> # one short chat: v1 write, then /keepwarm off
-npm run live:keepwarm -- --lane wait-return --cwd <trusted-dir> --auto-effort-dir <path> --output <outside-repo-path>   # also cap, subagent-wait, ttl-1h, collision, stale; or --all
+npm run live:keepwarm -- --lane wait-return --cwd <trusted-dir> --thinking-harder-dir <path> --output <outside-repo-path>   # also cap, subagent-wait, ttl-1h, collision, stale; or --all
 ```
 
 `--lane state` launches exactly one short real chat with prompt suggestions disabled, reads the v1 file, checks the live Claude PID, sends `/keepwarm off`, and proves an atomic v1 replacement with `enabled: false`, `source: session`, `state: off`, and `reason: off`. It uses only this plugin directory, needs no comparison plugin, and records both snapshots outside the repository. It does not run a cache experiment or another lane.
@@ -781,7 +802,7 @@ To try a checkout in a real session, load it with `--plugin-dir plugins/cache-li
 
 Work lands on `develop`; `main` holds only releases. Merging the `develop → main` pull request is the release: [`publish.yml`](./.github/workflows/publish.yml) tags the merge commit `cache-live-control--vX.Y.Z` and publishes its notes from [CHANGELOG.md](./CHANGELOG.md). `make release-check` runs that pull request's checks locally first. Pull requests go to `develop`.
 
-`plugins/cache-live-control/hooks/plugin.ts` is the plugin's one hooks module (Claude Code takes one per plugin): it registers the seven events both features hook once each, the TTL control outermost, and leaves every other hook to its adapter, `hooks/cache-live-control.ts` (the `/cache` control) and `hooks/keepwarm.ts` (keep-warm, with its session-state writer `hooks/keepwarm-state-file.mjs`). Each adapter is thin over `plugins/cache-live-control/src/`, keep-warm's decisions in `src/keepwarm/`:
+`plugins/cache-live-control/hooks/plugin.ts` is the plugin's one hooks module (Claude Code takes one per plugin): it registers the seven events both features hook once each, the TTL control outermost, and leaves every other hook to its adapter, `hooks/cache-live-control.ts` (the `/cache` control) and `hooks/keepwarm.ts` (keep-warm, with what outlives a wait's process in `hooks/keepwarm-store.ts`, what the person sees in `hooks/keepwarm-look.ts` and its session-state writer `hooks/keepwarm-state-file.mjs`). Each adapter is thin over `plugins/cache-live-control/src/`, keep-warm's decisions in `src/keepwarm/`:
 
 | Module | Role |
 | --- | --- |

@@ -1,6 +1,26 @@
-import type { Ttl, TtlSource } from './ttl';
-import type { SessionLedger } from './budget';
-export interface Anchor { at: number; context: number; tail: number; model: string; ttl: Ttl; ttlSource: TtlSource }
+import type { Ttl, TtlResolution, TtlSource } from './ttl';
+import type { KeptWait } from '../../contract';
+import type { SessionLedger, Usage } from './budget';
+/** The last real request a cache is timed from, and the size it covers. `compacted`: the conversation was compacted since, so `context` is
+ * the compacted size and the next request writes it. */
+export interface Anchor { at: number; context: number; tail: number; model: string; ttl: Ttl; ttlSource: TtlSource; compacted?: true }
+/** What a step's counts say of the cache: `none` when it reported none (a turn a hook answered, a stub reply), which says nothing of it. */
+export function requestCounts(u: Usage | null | undefined): 'cached' | 'uncached' | 'none' {
+  if (!u) return 'none';
+  return u.cache_read_input_tokens + u.cache_creation_input_tokens > 0 ? 'cached' : u.input_tokens > 0 ? 'uncached' : 'none';
+}
+export function requestAnchor(u: Usage & { model: string }, at: number, { ttl, source }: TtlResolution): Anchor { return { at, context: u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens, tail: u.output_tokens, model: u.model, ttl, ttlSource: source }; }
+/** The anchor of a poke whose steps no hook saw, from its turn's summed counts: several requests each read the prefix again, so a sum
+ * far over the last size is that size plus what the turn added. */
+export function turnAnchor(u: Usage & { model: string }, at: number, ttl: TtlResolution, before: number): Anchor {
+  const whole = requestAnchor(u, at, ttl);
+  return before > 0 && whole.context > before * 1.5 ? { ...whole, context: before + u.cache_creation_input_tokens + u.input_tokens } : whole;
+}
+/** The waits an earlier copy of this plugin kept for this session, or null for another's. */
+export function keptWait(value: unknown, sessionId: string): KeptWait | null { return record(value) && value.v === 1 && value.sessionId === sessionId ? value as unknown as KeptWait : null; }
+/** How long to wait before the store is written again after its `attempt`th refusal (many chats share its one lock), or null to give up
+ * until the next save: doubling to 2 s, spread by `random` in [0, 1) so chats refused together do not come back together. */
+export function storeRetryDelay(attempt: number, random: number): number | null { return attempt >= 12 ? null : Math.round(Math.min(2000, 50 * 2 ** attempt) * (0.5 + random)); }
 /** `claimedAt`: when this copy of the plugin rediscovered the session's wait at a reload and armed it; never restored. */
 export interface SavedSession { version: 1; sessionId: string; savedAt: number; anchor: Anchor | null; ledger: SessionLedger; claimedAt?: number }
 export const RESTORE_HORIZON_MS = 7 * 86_400_000;
@@ -22,7 +42,7 @@ export function restoreAnchor(value: unknown, { sessionId, now }: { sessionId: s
   return { kind: 'restored', anchor: saved.anchor, ledger: saved.ledger, savedAt: saved.savedAt };
 }
 export function snapshotSession({ sessionId, savedAt, anchor, ledger, claimedAt }: { sessionId: string; savedAt: number; anchor: Anchor | null; ledger: SessionLedger; claimedAt?: number }): SavedSession {
-  return { version: 1, sessionId, savedAt, anchor: anchor ? { at: anchor.at, context: anchor.context, tail: anchor.tail, model: anchor.model, ttl: anchor.ttl, ttlSource: anchor.ttlSource } : null, ledger: { spent: ledger.spent, warms: ledger.warms, episodes: ledger.episodes, estimatedNet: ledger.estimatedNet, unknown: ledger.unknown }, ...(claimedAt === undefined ? {} : { claimedAt }) };
+  return { version: 1, sessionId, savedAt, anchor: anchor ? { at: anchor.at, context: anchor.context, tail: anchor.tail, model: anchor.model, ttl: anchor.ttl, ttlSource: anchor.ttlSource, ...(anchor.compacted === true ? { compacted: true as const } : {}) } : null, ledger: { spent: ledger.spent, warms: ledger.warms, episodes: ledger.episodes, estimatedNet: ledger.estimatedNet, unknown: ledger.unknown }, ...(claimedAt === undefined ? {} : { claimedAt }) };
 }
 /** A hot reload keeps the old copy's timers running until it unloads, while the new copy rediscovers and arms the same wait: the old
  * copy stands down once another copy's record for this session claimed the wait after this copy started. A second process on the

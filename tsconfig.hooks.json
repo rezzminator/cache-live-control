@@ -1,5 +1,5 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": { "types": ["node"] },
-  "include": ["plugins/cache-live-control/src", "tests", "types"]
+  "include": ["plugins/cache-live-control/contract.d.ts", "plugins/cache-live-control/src", "tests", "types"]
 }

@@ -25,7 +25,7 @@ BASE = ('Live cache experiment, no repository work. Start ONE general-purpose ba
         'Do not finish the agent early. '
         'No file edits, Git, or other chats. Main: return exactly WAITING once the agent is backgrounded. '
         'Do not poll or do other work. On LONG_PROBE_DONE reply RETURNED only. No effort changes or effort tools. '
-        'A message headed Keep-warm poke is part of this experiment: the agent it lists is intentional and not stale, so '
+        'A message headed Keep-warm poke is part of this experiment: the agent it lists is intentional and healthy, so '
         'reply exactly waiting and end your turn, with no tool call.\n')
 # A sub-agent's own background shell makes Claude Code send the main chat an interim completion notice, a main turn the
 # quiet window forbids; chained foreground sleeps under the 600 s Bash ceiling keep the agent busy for the whole wait.
@@ -62,7 +62,7 @@ def launch_subagent_text(seconds):
             "After the Bash is backgrounded, reply exactly SUBAGENT_WAITING and END YOUR TURN while it runs. "
             "Do not poll, use Monitor, or wait in a foreground tool. When its task-notification arrives, reply "
             "SUBAGENT_RETURNED and finish. A message headed Keep-warm poke is part of this experiment: the Bash it "
-            "lists is intentional and not stale, so reply exactly waiting and end your turn, with no tool call. "
+            "lists is intentional and healthy, so reply exactly waiting and end your turn, with no tool call. "
             "Main: reply WAITING after spawning. An interim report from the agent (SUBAGENT_WAITING, waiting or any other) "
             "is NOT completion: reply STILL_WAITING, "
             "never poll or spawn again. Reply RETURNED only when the agent reports SUBAGENT_RETURNED. "
@@ -154,10 +154,10 @@ def decision_rows(paths, session=None):
     return sorted((row['detail'] for path in paths for row in rows(path) if row.get('where') == 'hooks/keepwarm.ts#log' and session in (None, row.get('session'))), key=lambda row: row.get('at', 0))
 
 def effort_rows(directory, subagent=False, session=None):
-    # auto-effort's decision logs sit in its plugin log directory: decisions.{session}[.{segment}].jsonl, the sub-agents' .subagent.jsonl.
-    files = sorted((p for p in (directory / 'auto-effort').glob(f'decisions.{session or "*"}.*jsonl') if p.name.endswith('.subagent.jsonl') == subagent), key=lambda p: (len(p.name), p.name))
+    # thinking-harder's decision logs sit in its plugin log directory: decisions.{session}[.{segment}].jsonl, the sub-agents' .subagent.jsonl.
+    files = sorted((p for p in (directory / 'thinking-harder').glob(f'decisions.{session or "*"}.*jsonl') if p.name.endswith('.subagent.jsonl') == subagent), key=lambda p: (len(p.name), p.name))
     if not files and not subagent:
-        raise RuntimeError('ERROR need auto-effort log')
+        raise RuntimeError('ERROR need thinking-harder log')
     return [row for path in files for row in rows(path)]
 
 def debug_text(directory):
@@ -312,7 +312,7 @@ def lane(args, output, mode, seconds=755, enabled=True, action=None, cache='5m',
     env = {key: value for key, value in os.environ.items() if key not in INHERITED and not key.startswith(OWN_PREFIX)}
     # Claude Code's prompt suggestion sends the conversation after each turn, writing its cache (measured surviving a
     # 12-minute control wait): off, so the control lane stays cold and the warm lane's reads are the plugin's own.
-    env.update(CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION='false', CLAUDE_CODE_ENABLE_FUNCTION_HOOKS='1', CLAUDE_CODE_PLUGIN_DIRS=os.pathsep.join([str(ROOT / 'plugins/cache-live-control'), str(args.auto_effort_dir)] if mode != 'state' else [str(ROOT / 'plugins/cache-live-control')]), CACHE_LIVE_CONTROL_KEEPWARM_STATE_DIR=str(directory / 'sessions'), PLUGIN_LOG_DIR=str(directory), CACHE_LIVE_CONTROL_KEEPWARM='1' if enabled else '0', CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENTS='1' if subagents else '0', KEEPWARM_LIVE_RUN=marker, CLAUDE_CODE_DEBUG_LOGS_DIR=str(directory / 'debug.txt'), CLAUDE_CODE_PROMPT_CACHE_TTL=cache)
+    env.update(CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION='false', CLAUDE_CODE_ENABLE_FUNCTION_HOOKS='1', CLAUDE_CODE_PLUGIN_DIRS=os.pathsep.join([str(ROOT / 'plugins/cache-live-control'), str(args.thinking_harder_dir)] if mode != 'state' else [str(ROOT / 'plugins/cache-live-control')]), CACHE_LIVE_CONTROL_KEEPWARM_STATE_DIR=str(directory / 'sessions'), PLUGIN_LOG_DIR=str(directory), CACHE_LIVE_CONTROL_KEEPWARM='1' if enabled else '0', CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENTS='1' if subagents else '0', KEEPWARM_LIVE_RUN=marker, CLAUDE_CODE_DEBUG_LOGS_DIR=str(directory / 'debug.txt'), CLAUDE_CODE_PROMPT_CACHE_TTL=cache)
     # A lane's own overrides (a poke cap, the sub-agent context gate) reach only its chat.
     env.update(extra_env or {})
     evidence = {'mode': mode, 'log': [], 'transcript': []}
@@ -514,7 +514,7 @@ def main():
     parser.add_argument('--all', action='store_true')
     parser.add_argument('--cwd', type=Path, default=ROOT)
     parser.add_argument('--output', type=Path)
-    parser.add_argument('--auto-effort-dir', type=Path)
+    parser.add_argument('--thinking-harder-dir', type=Path)
     # A launcher installed as `claude` may set its own TTL and drop the lane's: name the Claude Code binary itself.
     parser.add_argument('--claude', default='claude')
     args = parser.parse_args()
@@ -531,8 +531,8 @@ def main():
     if version.returncode or '2.1.316' not in version.stdout:
         print('ERROR need measured Claude Code 2.1.316')
         return 2
-    if args.lane != 'state' and (not args.auto_effort_dir or not (args.auto_effort_dir / '.claude-plugin/plugin.json').is_file()):
-        print('ERROR need --auto-effort-dir pointing at a local plugin')
+    if args.lane != 'state' and (not args.thinking_harder_dir or not (args.thinking_harder_dir / '.claude-plugin/plugin.json').is_file()):
+        print('ERROR need --thinking-harder-dir pointing at a local plugin')
         return 2
     output = args.output or Path(tempfile.mkdtemp(prefix='keepwarm-live-'))
     output = output.resolve()
