@@ -1,6 +1,6 @@
 import type { On } from 'claude-code';
 import { expect, mock, type Engine } from 'claude-code/testing';
-import { test } from './untimed.ts';
+import { test } from './untimed';
 const NOW = 1792247410124, POKE = 'Keep-warm poke 1/4, 50k tokens: your prompt cache was about to expire, so this turn keeps it warm. Check the health of what you wait on:\n- command `native-task`: npm test, pending 4m\nTake one cheap look per item, unless the facts above or an earlier poke already answer it: is it alive, moving and on the task you gave it? Read only the end of its file (`tail -c 1500`), never a whole output or transcript.\nHealthy: leave it alone. Stuck, failed, looping, off-task or pointless: act now (fix, message, restart or stop it) and say so. Start no new work and do not poll.\nEnd with one line, the last thing your reader sees: what you wait on, its state and what it brings back. Where your own instructions fix how a waiting reply looks, they win.';
 /** A chat that sent one request of `context` tokens and stopped on a shell. */
 function world(on: On, { env = {}, context = 48952 }: { env?: Record<string, string>; context?: number } = {}) {
