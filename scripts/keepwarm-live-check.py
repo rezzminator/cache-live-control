@@ -222,8 +222,8 @@ def main_log(lane):
     return [r for r in lane.get('log', []) if r.get('kind') != 'subagent']
 
 def request_anchors(log):
-    """The send times of the main requests, sorted: every main row carries the anchor of the request before it, and the plugin
-    writes no step row that ended no wait."""
+    """The send times of the main requests, sorted: every main row carries the anchor of the request before it. The plugin
+    writes no step row that ended no wait or repeats the last one, so an anchor is read off whichever row carries it."""
     return sorted({r['anchorAt'] for r in log if isinstance(r.get('anchorAt'), (int, float))})
 
 def main_pokes(lane, window):

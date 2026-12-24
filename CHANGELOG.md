@@ -2,6 +2,12 @@
 
 Every release of cache-live-control. Versions follow [semantic versioning](https://semver.org); each release is the `main` commit tagged `cache-live-control--v<version>`, with a GitHub release carrying the section below.
 
+## [Unreleased]
+
+### Changed
+
+- The keep-warm log writes a `step`, `compact`, `decision` or `cancel` row only when what it says changes for its chat or sub-agent (reason, waited items, TTL and its source, trigger, outcome; for `decision` and `cancel`, whether any item is waited on, not which), so `info.jsonl` grows far more slowly. A repeat is no longer counted or timed in the log; a failed compaction is written every time. After a poke is sent, an installed compaction, `/keepwarm on`, a stop or an error, the next decision and cancel are written again; after rows are dropped, every thread's next row is. `decision` and `cancel` rows no longer carry the session ledger, nor an eligible `decision` the episode ledger; the other rows carry both as before, and errors, warnings and every other row are written as before.
+
 ## [0.12.0] — 2026-12-24
 
 ### Added

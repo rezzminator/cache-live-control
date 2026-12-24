@@ -9,7 +9,7 @@ import { parseControl, effectiveEnabled } from '../src/keepwarm/control';
 import type { KeptWait } from '../contract';
 import { keep, persist, restore, superseded, takeOver } from './keepwarm-store';
 import { keptWait, requestAnchor, requestCounts, turnAnchor, type Anchor } from '../src/keepwarm/resume';
-import { metaRow, rowLevel, type LogRow } from '../src/keepwarm/log';
+import { metaRow, remember, rowLevel, rowSays, type LogRow } from '../src/keepwarm/log';
 import { retentionFailure, STATE_RETENTION_DAYS, stateRetentionArgv } from '../src/keepwarm/retention';
 import { untilAborted } from '../src/abort';
 import { pluginLogIo } from './cache-live-control';
@@ -28,7 +28,7 @@ type WarmCharge = { a: SubState; epoch: number; at: number; text: string; wake: 
 /** `prefix` counts what a request in flight can no longer re-anchor: a compaction, a model switch, a session's end. `uncounted`: the last
  * step that reported no counts while no anchor stood; `why`: why no anchor stands; `outputs` and `activity`: each item's file and last act;
  * `restoring`: the session start under way, which `/keepwarm` waits out. */
-export type State = { prefix: number; uncounted?: { at: number; model: string }; why?: string; outputs: Map<string, string>; activity: Map<string, number>; unsaved: Map<string, unknown>; roster: readonly RosterAgent[]; storing?: Promise<void>; restoring?: Promise<void>; kept: string; look: Look; stateDir: string; stateWarning?: string; stateWrites: Promise<void>; stateLast: string; charges: Map<string, WarmCharge>; subagents: Map<string, SubState>; options: KeepwarmOptions; config: Record<string, unknown>; ttlEnv: TtlEnv; ttl: TtlResolution; observed: Ttl | null; anchor: Anchor | null; override: boolean | null; busy: boolean; epoch: number; inFlight: boolean; poke?: Poke; pokes: PokeCount | null; timer?: Timer; episode: Episode | null; closing: Episode | null; seen: Map<string, number>; monitors: Set<string>; reason: ReasonCode; now: number; nextAt: number; id: string; session: SessionLedger; lastOutcome: ClosedLedger | null; plog: PluginLogQueue; instance: string; startedAt: number; claimedAt?: number; logError?: string; logOff?: boolean; skippedWritten?: boolean; inactive?: boolean; ended?: EndedItem; detail?: string };
+export type State = { prefix: number; uncounted?: { at: number; model: string }; why?: string; outputs: Map<string, string>; activity: Map<string, number>; unsaved: Map<string, unknown>; roster: readonly RosterAgent[]; storing?: Promise<void>; restoring?: Promise<void>; kept: string; look: Look; stateDir: string; stateWarning?: string; stateWrites: Promise<void>; stateLast: string; charges: Map<string, WarmCharge>; subagents: Map<string, SubState>; options: KeepwarmOptions; config: Record<string, unknown>; ttlEnv: TtlEnv; ttl: TtlResolution; observed: Ttl | null; anchor: Anchor | null; override: boolean | null; busy: boolean; epoch: number; inFlight: boolean; poke?: Poke; pokes: PokeCount | null; timer?: Timer; episode: Episode | null; closing: Episode | null; seen: Map<string, number>; monitors: Set<string>; reason: ReasonCode; now: number; nextAt: number; id: string; session: SessionLedger; lastOutcome: ClosedLedger | null; plog: PluginLogQueue; instance: string; startedAt: number; claimedAt?: number; logError?: string; logOff?: boolean; skippedWritten?: boolean; said?: Record<string, string>; inactive?: boolean; ended?: EndedItem; detail?: string };
 async function readOptionEnv($: EngineInterface) {
   return { CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENTS: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENTS'), CACHE_LIVE_CONTROL_KEEPWARM: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM'), CACHE_LIVE_CONTROL_KEEPWARM_MIN_CONTEXT: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM_MIN_CONTEXT'), CACHE_LIVE_CONTROL_KEEPWARM_MAX_POKES: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM_MAX_POKES'), CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENT_MIN_CONTEXT: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM_SUBAGENT_MIN_CONTEXT'), CACHE_LIVE_CONTROL_KEEPWARM_LINE: await $.env.get('CACHE_LIVE_CONTROL_KEEPWARM_LINE') };
 }
@@ -78,7 +78,8 @@ function cancel($: EngineInterface, s: State, reason: ReasonCode, closing = fals
 /** A decision row: an error row for a failed poke, timer or inventory, else info; it never reaches the screen; the session state shows a stop. */
 function log($: EngineInterface, s: State, event: string, reason = s.reason, usage?: Usage, episode = s.episode, row?: LogRow, extra?: Partial<LogRow>, standing = true) {
   const r = metaRow({ ...(row ?? { at: s.now, ...(s.anchor ? { anchorAt: s.anchor.at } : {}), event, epoch: episode?.epoch ?? s.epoch, items: episode?.items ?? [], ttl: s.ttl.ttl, ttlSource: s.ttl.source, context: episode?.context ?? s.anchor?.context ?? null, spent: episode?.spent ?? 0, reason, ...(usage ? { usage } : {}), ...(episode ? { ledger: budgetLedger({ context: episode.context, ttl: s.ttl.ttl, spent: episode.spent, warms: episode.warms }), warms: episode.warms, pokes: { count: pokesFor(s.pokes, pokeKey(episode.items.map(i => i.id))).count, max: s.options.maxPokes } } : {}), session: s.session }), ...extra });
-  const level = rowLevel(r, { standing, skippedWritten: !!s.skippedWritten }); if (level === null) return;
+  const said = rowSays(r), level = rowLevel(r, { standing, skippedWritten: !!s.skippedWritten, last: said ? s.said?.[said.thread] : undefined });
+  remember(s.said ??= {}, r, level); if (level === null) return;
   if (r.event === 'compact' && r.outcome === 'skipped') s.skippedWritten = true;
   plog($, s, level, r.event, r.reason ? `${r.event}: ${r.reason}` : r.event, 'hooks/keepwarm.ts#log', { ...r }, false);
 }
@@ -93,6 +94,8 @@ export function plog($: EngineInterface, s: State, level: PluginLogLevel, event:
 async function flushLog($: EngineInterface, s: State) {
   try {
     const flushed = await s.plog.flush(pluginLogIo($));
+    // A dropped row may be one a thread remembers: forget all, so the next of each is written.
+    if (flushed.lost > 0) { s.said = undefined; s.skippedWritten = false; }
     // The library's one line per failing streak; nothing held after a write is the streak's end (an off log has none).
     if (flushed.screen !== undefined) { s.logError = flushed.screen; $.ui.toast(flushed.screen); if (!s.inactive) paint($, s); }
     else if (s.logError && !s.logOff && flushed.held === 0) { s.logError = undefined; if (!s.inactive) paint($, s); }
@@ -456,7 +459,7 @@ export async function keepwarmSessionEnd($: EngineInterface, e: HookArgs<'sessio
   // The final flush: the state file's removal, the snapshot and every row already queued, bounded so a slow write never holds the end.
   const flushed = await endFlush(Promise.all([s.stateWrites, s.storing]).then(() => flushLog($, s)), (ms, signal) => $.clock.sleep(ms, { signal }), next.signal);
   if (flushed !== undefined) $.ui.log(`keep-warm session end: ${flushed}`, { to: 'debug' });
-  ++s.prefix; s.why = undefined; s.uncounted = undefined; s.outputs.clear(); s.activity.clear(); s.anchor = null; s.seen.clear(); s.monitors.clear(); s.id = ''; s.skippedWritten = false; s.session = emptySessionLedger(); s.busy = false; s.lastOutcome = null; s.observed = null; s.ttl = resolveTtl(s.ttlEnv, null);
+  ++s.prefix; s.why = undefined; s.uncounted = undefined; s.outputs.clear(); s.activity.clear(); s.anchor = null; s.seen.clear(); s.monitors.clear(); s.id = ''; s.skippedWritten = false; s.said = undefined; s.session = emptySessionLedger(); s.busy = false; s.lastOutcome = null; s.observed = null; s.ttl = resolveTtl(s.ttlEnv, null);
   const result = await next(e);
   if (e.reason === 'clear' || e.reason === 'resume') {
     s.id = result.sessionId; s.now = await $.clock.now(); s.stateLast = '';
