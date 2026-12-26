@@ -163,6 +163,11 @@ F=$(transcript)
 [ -n "$F" ] || { echo "ERROR no transcript for $ID under $PROJECTS"; exit 2; }
 cp "$F" "$RUN/main.jsonl"
 SUB=$(dirname "$F")/$ID/subagents
+# S2 is the last sub-agent and runs in the background: its turn can end before its reply is in its transcript.
+for _ in $(seq 300); do
+  grep -l 'exactly: S2' "$SUB"/*.jsonl 2>/dev/null | xargs -r grep -q '"type":"assistant"' && break
+  sleep 1
+done
 [ -d "$SUB" ] && cp -R "$SUB" "$RUN/subagents"
 
 # The cache-write buckets of one file's requests, per label (the user
