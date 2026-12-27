@@ -58,28 +58,19 @@ environment variables and settings read at launch.
 - 🔒 **This chat only.** Nothing is written to a settings file; another chat,
   or the next session, is untouched.
 
-## 🚀 Quick start
+## Install
 
 ```sh
-# 1. Turn on function hooks
-export CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1
-
-# 2. Install
-claude plugin marketplace add rezzminator/professor
-claude plugin install cache-live-control@professor
+claude plugin install cache-live-control --marketplace rezzminator/professor
 ```
 
-`CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` also works in the `env` block of
-`settings.json`. Then type `/cache` in any chat.
+Or inside Claude Code: `/plugin install cache-live-control --marketplace rezzminator/professor`. Then start a new chat, or type `/reload-plugins`. It keeps itself up to date.
 
-On its first session it turns on Claude Code's auto-update for the marketplace it was installed from (and sets `FORCE_AUTOUPDATE_PLUGINS=1` when Claude Code's own updater is off); turn it off in `/plugin` → Marketplaces.
+- Needs Claude Code 2.1.314 or later.
+- Update by hand: `claude plugin update cache-live-control@professor`. Remove: `claude plugin uninstall cache-live-control@professor`.
+- Sends one anonymous install count a day, no prompts or paths; `DO_NOT_TRACK=1` in the environment turns it off ([what it sends](#install-count)).
 
-Optional: to send no anonymous install count, set `CACHE_LIVE_CONTROL_INSTALL_PING_OFFLINE=1` (or `DO_NOT_TRACK=1`) in the environment Claude Code starts with: your shell profile, or the `env` block of `~/.claude/settings.json`. See [Install count](#install-count).
-
-> **Early access.** This plugin is built on Claude Code's function hooks,
-> an early-access surface that may change between releases. It is tested on
-> Claude Code 2.1.340, the version CI pins: `CLAUDE_CODE_VERSION` in
-> [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
+Then type `/cache` in any chat.
 
 ## 🧭 Commands
 
@@ -351,7 +342,6 @@ A bad value (`abc`, `0`, `1.5`) is ignored and named by `/cache`
 
 ```json
 {
-  "env": { "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1" },
   "pluginConfigs": {
     "cache-live-control@professor": {
       "options": { "mainTtl": "5m", "subagentTtl": "5m", "raiseAfterExpiries": "2" }
@@ -480,7 +470,7 @@ the piece off.
 
 ## Keep-warm
 
-Keeps Claude Code prompt caches warm during background waits with visible pokes, for the main chat and waiting sub-agents, capped per wait and each under its own rewrite-saving budget. It is the standalone keep-warm plugin folded into this one, `/keepwarm` its command; a compaction no longer ends a wait (§ What it does), and the poke asks for a health check of what the chat waits on (§ The poke). It is built against the plugin types of Claude Code 2.1.302 and needs a release with function hooks (`CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1`); function hooks are early access and may change between releases.
+Keeps Claude Code prompt caches warm during background waits with visible pokes, for the main chat and waiting sub-agents, capped per wait and each under its own rewrite-saving budget. It is the standalone keep-warm plugin folded into this one, `/keepwarm` its command; a compaction no longer ends a wait (§ What it does), and the poke asks for a health check of what the chat waits on (§ The poke).
 
 ### What it does
 
@@ -785,7 +775,22 @@ No. It prints its line locally and never reaches the model.
 other source, and `/cache` warns you about it on every line.
 </details>
 
+## For agents
+
+- Install: `claude plugin install cache-live-control --marketplace rezzminator/professor`. It ends with `✔ Successfully installed plugin: cache-live-control@professor (scope: user)`. Every option is optional.
+- Version: `claude --version` must print 2.1.314 or later; `claude update` fixes an older one.
+- Runs: a module inside Claude Code, with short `/bin/sh` commands for its files. Nothing of it keeps running once the chat ends.
+- Writes: `~/.local/state/cache-live-control/` (logs, the install id, keep-warm state). Once, in `~/.claude/settings.json`, it turns on Claude Code's auto-update for the marketplace it came from (with `FORCE_AUTOUPDATE_PLUGINS=1` when Claude Code's own updater is off; switch it off in `/plugin` → Marketplaces).
+- Sends: one anonymous install count a day at most to `install-ping.rezzminator.workers.dev`: a random id, the version, the OS and architecture ([Install count](#install-count)). `DO_NOT_TRACK=1` in the environment turns it off.
+- Check: `claude plugin list` shows `cache-live-control@professor` with `Status: ✔ enabled`; `/cache` in a chat answers with a line starting `cache-live-control:`.
+- Remove: `claude plugin uninstall cache-live-control@professor`. `~/.local/state/cache-live-control/` stays until you delete it.
+- `Cannot add marketplace "professor"` or `Marketplace "professor" is already added from a different source`: another repository was added under that name. `claude plugin marketplace remove professor` removes it, its plugins and their saved options; then run the install command again for each plugin.
+
 ## 🛠️ Development
+
+It is tested on
+Claude Code 2.1.340, the version CI pins: `CLAUDE_CODE_VERSION` in
+[`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
 
 ```sh
 npm install

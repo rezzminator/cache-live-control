@@ -1,0 +1,7 @@
+# cache-live-control
+
+> A Claude Code plugin: the `/cache` command switches the prompt-cache TTL of one chat and its sub-agents, live, with no model turn.
+
+- [For agents](README.md#for-agents): the install command, the oldest Claude Code it runs on, what it runs, writes and sends, how to check it loaded, how to remove it
+- [README](README.md): everything it does, and every option
+- [Changelog](CHANGELOG.md)
