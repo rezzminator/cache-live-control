@@ -26,6 +26,7 @@ Or inside Claude Code: `/plugin install cache-live-control --marketplace rezzmin
 - Needs Claude Code 2.1.314 or later.
 - Update by hand: `claude plugin update cache-live-control@professor`. Remove: `claude plugin uninstall cache-live-control@professor`.
 - Sends one anonymous install count a day, no prompts or paths; `DO_NOT_TRACK=1` in the environment turns it off ([what it sends](https://github.com/rezzminator/cache-live-control#install-count)).
+- The install may end with `userConfig options not yet set`: nothing to do, every option has a default.
 
 The full documentation, the precedence table and the cost note live in the repository: https://github.com/rezzminator/cache-live-control
 
