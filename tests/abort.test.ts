@@ -14,6 +14,13 @@ async function state(promise: Promise<unknown>): Promise<string> {
   return seen;
 }
 const never = <T>() => new Promise<T>(() => {});
+/** A matcher node against a value as the engine narrows: an array value holds when some element matches, an array of wants is a one-of, an object a partial of an object. */
+const matches = (value: unknown, want: unknown): boolean => {
+  if (Array.isArray(value)) return value.some((item) => matches(item, want));
+  if (Array.isArray(want)) return want.some((one) => matches(value, one));
+  if (typeof want === 'object' && want !== null) return typeof value === 'object' && value !== null && Object.entries(want).every(([key, w]) => matches((value as Record<string, unknown>)[key], w));
+  return value === want;
+};
 
 test.each([
   { name: 'work done first', work: 'resolve', signal: 'live', before: 'resolved:done', after: 'resolved:done' },
@@ -88,4 +95,16 @@ test('every hook the plugin registers settles when its signal aborts, its awaits
     results[`${at} ${event}`] = { first, then: await state(run) };
   }
   expect(results).toEqual(Object.fromEntries(Object.keys(results).map((key) => [key, { first: 'pending', then: 'rejected:stalled' }])));
+});
+
+// `next(e)` over an empty conversation is refused by Claude Code, which shows a red line: the hook stays out of it.
+test.each([
+  { name: 'an empty conversation', messages: [], runs: false },
+  { name: 'a user message', messages: [{ role: 'user', text: 'go', toolUses: [] }], runs: true },
+  { name: 'an assistant message', messages: [{ role: 'assistant', text: 'done', toolUses: [] }], runs: true },
+])('the compaction hook over $name', ({ messages, runs }) => {
+  const matchers: unknown[] = [];
+  const on = ((event: string, ...args: unknown[]) => { if (event === 'session.compact') matchers.push(args.length > 1 ? args[0] : {}); return { catch: () => {} }; }) as unknown as On;
+  register(on, {});
+  expect(matchers.map((matcher) => matches({ trigger: 'manual', messages }, matcher))).toEqual([runs]);
 });

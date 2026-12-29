@@ -16,3 +16,18 @@ test.each([[{}, 'installed'], [{ skip: 'below the threshold' }, 'skipped']] as c
 test('a failing compaction logs outcome failed and rethrows', async () => {
   const h = new Harness({}, { PLUGIN_LOG_DIR: 'logs' }); await h.arm(); const fn = h.handlers.get('session.compact')![0]!.fn;
   await expect(fn(h.engine, { trigger: 'auto', messages: [] }, async () => { throw new Error('summarizer down'); })).rejects.toThrow('summarizer down'); expect(h.rows().filter((r: any) => r.event === 'compact')).toMatchObject([{ trigger: 'auto', outcome: 'failed' }]); });
+test('a compact row is written when what it says changes for its thread, and again in a new session', async () => {
+  const h = new Harness({}, { PLUGIN_LOG_DIR: 'logs' }); await h.arm();
+  const compact = (trigger: string, agentId?: string) => h.emit('session.compact', { trigger, ...(agentId ? { agentId } : {}), messages: [] });
+  const written = () => h.rows().filter((r: any) => r.event === 'compact').map((r: any) => `${r.trigger} ${r.agentId ?? 'main'}`);
+  await compact('precompute'); await compact('precompute'); await compact('precompute'); expect(written()).toEqual(['precompute main']);
+  await compact('precompute', 'sub'); await compact('precompute', 'sub'); await compact('precompute', 'other'); await compact('precompute'); expect(written()).toEqual(['precompute main', 'precompute sub', 'precompute other']);
+  await h.emit('session.end', { reason: 'clear' }); await h.arm(); await compact('precompute'); expect(written()).toEqual(['precompute main', 'precompute sub', 'precompute other', 'precompute main']);
+});
+test('a step row is written when the items its wait stands on change, never for each poke turn', async () => {
+  const h = new Harness({}, { PLUGIN_LOG_DIR: 'logs' }); h.agents = [{ id: 'a', status: 'waiting' }, { id: 'b', status: 'waiting' }]; await h.arm();
+  const steps = () => h.rows().filter((r: any) => r.event === 'step').map((r: any) => r.items.map((i: any) => i.id));
+  const two = [{ id: 'a', type: 'subagent', status: 'running', description: 'A' }, { id: 'b', type: 'subagent', status: 'running', description: 'B' }];
+  await h.advance(240000); await h.pokeReply(); await h.advance(240000); await h.pokeReply(); expect(steps()).toEqual([['a']]);
+  await h.advance(240000); await h.pokeReply({ tasks: two }); await h.advance(240000); await h.pokeReply({ tasks: two }); expect(steps()).toEqual([['a'], ['a', 'b']]);
+});

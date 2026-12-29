@@ -21,8 +21,9 @@ test.each(['stop-first', 'complete-first'])('an automatic compaction inside the 
   const h = new Harness({}, { PLUGIN_LOG_DIR: 'logs' }); await h.arm(); await h.advance(240000);
   const compacted = { input_tokens: 25, output_tokens: 3, cache_read_input_tokens: 29000, cache_creation_input_tokens: 975, model: 'claude-haiku-5-5' };
   await h.pokeReply({ order, compact: 'auto', usage: compacted }); expect(h.pending).toHaveLength(1); expect(h.pending[0]?.at).toBe(h.now + 240000);
-  expect(h.rows().filter((r: any) => r.event === 'decision').at(-1)).toMatchObject({ context: 30000, ledger: { context: 30000, allowance: 34500, spent: 2940, warms: 1 } });
+  expect(h.rows().filter((r: any) => r.event === 'decision').at(-1)).toMatchObject({ context: 30000 });
   await h.advance(240000); expect(h.submits.at(-1)!.text).toBe(poke('2/4, 30k tokens', '- agent `a`: Audit sk-test-123, pending 8m, waiting'));
+  expect(h.rows().filter((r: any) => r.event === 'admit').at(-1)).toMatchObject({ context: 30000, ledger: { context: 30000, allowance: 34500, spent: 2940, warms: 1 } });
 });
 test('the cap stops at N pokes on an unchanged wait and says so in the status, /keepwarm and the log', async () => {
   const h = new Harness({}, { PLUGIN_LOG_DIR: 'logs', CACHE_LIVE_CONTROL_KEEPWARM_MAX_POKES: '2' }); await h.arm();
@@ -234,8 +235,9 @@ test.each(['stop-first', 'complete-first'])('a compaction inside the poke turn t
   const compacted = { input_tokens: 25, output_tokens: 3, cache_read_input_tokens: 29000, cache_creation_input_tokens: 975, model: 'claude-haiku-5-5' };
   await h.pokeReply({ order, compact: 'auto', usage: compacted, compactEnv: { CLAUDE_CODE_PROMPT_CACHE_TTL: '1h' } });
   expect(h.pending).toHaveLength(1); expect(h.pending[0]?.at).toBe(h.now + 2880000);
-  expect(h.rows().filter((r: any) => r.event === 'decision').at(-1)).toMatchObject({ ttl: '1h', context: 30000, ledger: { warms: 1 } });
+  expect(h.rows().filter((r: any) => r.event === 'decision').at(-1)).toMatchObject({ ttl: '1h', context: 30000 });
   await h.advance(2880000); expect(h.submits.at(-1)!.text).toBe(poke('2/4, 30k tokens', '- agent `a`: Audit sk-test-123, pending 52m, waiting'));
+  expect(h.rows().filter((r: any) => r.event === 'admit').at(-1)).toMatchObject({ ttl: '1h', context: 30000, ledger: { warms: 1 } });
 });
 test.each(['anchor', 'observed-1h', 'no-anchor', 'list-failed'])('a plugin reload mid-wait rediscovers the running main agent and arms the poke the Stop armed: %s', async kind => {
   const h = new Harness(); await h.arm(); const stopAt = h.pending[0]!.at;

@@ -52,15 +52,17 @@ test('a level file past 20 MiB moves to .1 and a log-capped row goes to warnings
 
 test('an unwritable log shows one line per failing streak and never a non-error row', async () => {
   const h = new Harness({}, { PLUGIN_LOG_DIR: join(root, 'shared') }); h.writeError = new Error('disk full');
+  // A Stop repeating the last decision writes nothing; once `/keepwarm off` ended the wait, each `on` writes exactly its own row.
+  const write = () => h.command('on');
   await h.arm(); await h.advance(240000); await h.pokeReply();
   expect(h.toasts.filter(t => t.includes('plugin log'))).toHaveLength(1);
   expect(h.toasts.every(t => !/step|poke|admit/.test(t))).toBe(true);
   expect(h.status).toContain('plugin log');
-  h.writeError = null; await h.advance(1); await h.stop();
+  h.writeError = null; await h.advance(1); await h.command('off');
   // The line comes at the third failed write in a row, once per streak.
-  h.writeError = new Error('disk full again'); await h.stop(); await h.stop();
+  h.writeError = new Error('disk full again'); await write(); await write();
   expect(h.toasts.filter(t => t.includes('plugin log'))).toHaveLength(1);
-  await h.stop();
+  await write();
   expect(h.toasts.filter(t => t.includes('plugin log'))).toHaveLength(2);
 });
 
@@ -87,8 +89,29 @@ test('the return step that closes a warmed wait a typed prompt ended writes its 
   const h = new Harness({}, { PLUGIN_LOG_DIR: 'logs' }); await h.arm(); await h.advance(240000); await h.pokeReply();
   const before = h.writes.length;
   await h.emit('prompt.submit', { text: 'back' }); await h.step();
-  expect(h.writes.slice(before).map((w) => [JSON.parse(w).event, JSON.parse(w).detail.reason, JSON.parse(w).detail.session.episodes])).toEqual([
-    ['cancel', 'busy', 0],
+  expect(h.writes.slice(before).map((w) => [JSON.parse(w).event, JSON.parse(w).detail.reason, JSON.parse(w).detail.session?.episodes])).toEqual([
+    ['cancel', 'busy', undefined],
     ['step', 'busy', 1],
   ]);
+});
+test('a decision and a cancel row are written when they say something new, not for every turn of one wait', async () => {
+  const h = new Harness({}, { PLUGIN_LOG_DIR: 'logs' }); h.agents = [{ id: 'a', status: 'waiting' }, { id: 'b', status: 'waiting' }]; await h.arm();
+  const written = () => h.rows().filter((r: any) => r.event === 'decision' || r.event === 'cancel').map((r: any) => `${r.event} ${r.reason} ${r.items.length}`);
+  const task = (id: string) => ({ id, type: 'subagent', status: 'running', description: id });
+  const turn = async (tasks?: unknown) => { await h.emit('prompt.submit', { text: 'typed' }); await h.step(); await h.stop(tasks); };
+  // The third turn waits on one item more: which items is no news, the admission names them.
+  await turn(); await turn(); await turn([task('a'), task('b')]);
+  const first = ['decision eligible 1', 'cancel busy 0'];
+  expect(written()).toEqual(first);
+  // A poke goes out: what follows it is news again, its own turn's Stop finding it still in flight.
+  await h.advance(240000); await h.pokeReply(); await turn(); await turn();
+  expect((h.rows().find((r: any) => r.event === 'admit') as any).items.map((i: any) => i.id)).toEqual(['a', 'b']);
+  expect(written()).toEqual([...first, 'decision in-flight 1', 'decision eligible 1', 'cancel busy 0']);
+  await h.command('off'); await h.command('on'); await h.command('off');
+  expect(written().slice(5)).toEqual(['cancel off 0', 'cancel off 0']);
+  const cut = h.rows().filter((r: any) => r.event === 'decision' || r.event === 'cancel') as any[];
+  expect(cut.filter(r => 'session' in r)).toEqual([]);
+  // Only a decision that is not eligible keeps the episode ledger.
+  expect(cut.filter(r => 'ledger' in r).map(r => `${r.event} ${r.reason}`)).toEqual(['decision in-flight']);
+  expect(h.rows().find((r: any) => r.event === 'admit')).toMatchObject({ session: { warms: 0 }, ledger: { context: 49747 } });
 });

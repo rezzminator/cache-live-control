@@ -145,3 +145,8 @@ test.each([['running', 1], ['waiting', 0]])('a sub-agent poke unanswered for ten
   const h = new Harness(sub); await h.start(); await h.agentWait(); await h.advance(240000); (h.agents.at(-1) as any).status = status; expect(h.sends).toHaveLength(1);
   await h.advance(600000); (h.agents.at(-1) as any).status = 'waiting'; await h.warmReply(); expect(h.pending).toHaveLength(armed);
 });
+test('a sub-agent\'s step row is written once across its poke turns', async () => {
+  const h = new Harness(sub, { PLUGIN_LOG_DIR: 'logs' }); await h.start(); await h.agentWait();
+  await h.advance(240000); await h.warmReply(); await h.advance(240000); await h.warmReply(); expect(h.sends).toHaveLength(2);
+  expect(h.rows().filter((r: any) => r.kind === 'subagent' && r.event === 'step')).toHaveLength(1);
+});

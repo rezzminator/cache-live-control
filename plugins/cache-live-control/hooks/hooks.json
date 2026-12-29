@@ -1,1 +1,8 @@
-{ "modules": ["./plugin.ts"] }
+{
+  "modules": ["./plugin.ts"],
+  "hooks": {
+    "SessionStart": [
+      { "matcher": "startup|resume", "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/old-claude-code.sh\" cache-live-control 2.1.314", "timeout": 10 }] }
+    ]
+  }
+}

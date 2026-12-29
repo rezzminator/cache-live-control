@@ -26,7 +26,8 @@ test.each([
 test('the first poke after a compaction writes the conversation the next request would have written: that write is not charged to the wait', async () => {
   const h = new Harness({}, { ...LOG, CLAUDE_CODE_PROMPT_CACHE_TTL: '1h' }); await compactedTurn(h, { messages: chars(4000), tokensAfter: 77733 }); await h.advance(3000000);
   await h.pokeReply({ usage: { input_tokens: 10, output_tokens: 100, cache_read_input_tokens: 34600, cache_creation_input_tokens: 45000, model: 'claude-opus-5' } });
-  expect(decisions(h).at(-1)).toMatchObject({ reason: 'eligible', context: 79610, ledger: { spent: 3970, warms: 1 } }); expect(h.pending).toHaveLength(1);
+  expect(decisions(h).at(-1)).toMatchObject({ reason: 'eligible', context: 79610 }); expect(h.pending).toHaveLength(1);
+  expect(h.rows().filter((r: any) => r.event === 'poke').at(-1)).toMatchObject({ ledger: { spent: 3970, warms: 1 } });
   await h.emit('prompt.submit', { text: 'back', origin: { kind: 'composer' } }); h.now += 3000000; await h.step({ ...real, cache_read_input_tokens: 79610, cache_creation_input_tokens: 10 });
   // 79,610 × 1.9 saved, less the 3,970 spent and the 45,000 × 2 the poke wrote ahead of this request.
   expect((await h.command('status')).text).toContain('estimated net saved ≈ 57.3k-eq');

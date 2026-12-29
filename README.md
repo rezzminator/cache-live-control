@@ -5,7 +5,7 @@
 **Change the prompt-cache TTL of one Claude Code chat, instantly, with no model turn: `/cache 5m`, `/cache main 1h`, `/cache 1h agents`, words in any order, for the main chat, its sub-agents or both, with a one-line warning when a switch touches a warm cache.**
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757)](https://docs.claude.com/en/docs/claude-code/plugins)
-[![Version](https://img.shields.io/badge/version-0.12.0-blue)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.13.0-blue)](./CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
 [![Tests](https://img.shields.io/badge/tests-883%20passing-brightgreen)](#development)
 [![Built with Professor](https://img.shields.io/badge/built%20with-Professor-8A2BE2)](https://github.com/rezzminator/professor)
@@ -58,28 +58,20 @@ environment variables and settings read at launch.
 - 🔒 **This chat only.** Nothing is written to a settings file; another chat,
   or the next session, is untouched.
 
-## 🚀 Quick start
+## Install
 
 ```sh
-# 1. Turn on function hooks
-export CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1
-
-# 2. Install
-claude plugin marketplace add rezzminator/professor
-claude plugin install cache-live-control@professor
+claude plugin install cache-live-control --marketplace rezzminator/professor
 ```
 
-`CLAUDE_CODE_ENABLE_FUNCTION_HOOKS` also works in the `env` block of
-`settings.json`. Then type `/cache` in any chat.
+Or inside Claude Code: `/plugin install cache-live-control --marketplace rezzminator/professor`. Then start a new chat, or type `/reload-plugins`. It keeps itself up to date.
 
-On its first session it turns on Claude Code's auto-update for the marketplace it was installed from (and sets `FORCE_AUTOUPDATE_PLUGINS=1` when Claude Code's own updater is off); turn it off in `/plugin` → Marketplaces.
+- Needs Claude Code 2.1.314 or later.
+- Update by hand: `claude plugin update cache-live-control@professor`. Remove: `claude plugin uninstall cache-live-control@professor`.
+- Sends one anonymous install count a day, no prompts or paths; `DO_NOT_TRACK=1` in the environment turns it off ([what it sends](#install-count)).
+- The install may end with `userConfig options not yet set`: nothing to do, every option has a default.
 
-Optional: to send no anonymous install count, set `CACHE_LIVE_CONTROL_INSTALL_PING_OFFLINE=1` (or `DO_NOT_TRACK=1`) in the environment Claude Code starts with: your shell profile, or the `env` block of `~/.claude/settings.json`. See [Install count](#install-count).
-
-> **Early access.** This plugin is built on Claude Code's function hooks,
-> an early-access surface that may change between releases. It is tested on
-> Claude Code 2.1.340, the version CI pins: `CLAUDE_CODE_VERSION` in
-> [`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
+Then type `/cache` in any chat.
 
 ## 🧭 Commands
 
@@ -351,7 +343,6 @@ A bad value (`abc`, `0`, `1.5`) is ignored and named by `/cache`
 
 ```json
 {
-  "env": { "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1" },
   "pluginConfigs": {
     "cache-live-control@professor": {
       "options": { "mainTtl": "5m", "subagentTtl": "5m", "raiseAfterExpiries": "2" }
@@ -480,7 +471,7 @@ the piece off.
 
 ## Keep-warm
 
-Keeps Claude Code prompt caches warm during background waits with visible pokes, for the main chat and waiting sub-agents, capped per wait and each under its own rewrite-saving budget. It is the standalone keep-warm plugin folded into this one, `/keepwarm` its command; a compaction no longer ends a wait (§ What it does), and the poke asks for a health check of what the chat waits on (§ The poke). It is built against the plugin types of Claude Code 2.1.302 and needs a release with function hooks (`CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1`); function hooks are early access and may change between releases.
+Keeps Claude Code prompt caches warm during background waits with visible pokes, for the main chat and waiting sub-agents, capped per wait and each under its own rewrite-saving budget. It is the standalone keep-warm plugin folded into this one, `/keepwarm` its command; a compaction no longer ends a wait (§ What it does), and the poke asks for a health check of what the chat waits on (§ The poke).
 
 ### What it does
 
@@ -618,7 +609,7 @@ Six options, `keepwarm`, `keepwarmMinContext`, `keepwarmMaxPokes`, `keepwarmSuba
 
 Precedence is variable, then option, then default. A blank variable is absent; booleans read `1`, `0`, `true` or `false` in any case; `keepwarmMaxPokes` reads a whole number of at least 1. A bad variable or option is named in the status and the default applies, never the configured option. The log never contains a label, command or description.
 
-The decision log is on by default and has no option or plugin variable: it writes under `$PLUGIN_LOG_DIR/cache-live-control` when `PLUGIN_LOG_DIR` is set, else `~/.local/state/cache-live-control/logs` (the plugin's own log directory, shared with the TTL control; keep-warm rows carry `plugin: "keep-warm"`), and is off, said once, when neither resolves. It appends one JSON row per decision to `errors.jsonl` (a failed poke, timer, inventory or store write), `warnings.jsonl` or `info.jsonl` (every other decision; a step, cancel or nothing-pending decision with no wait or poke standing changes nothing and is not written, and a skipped compaction is written once a session) or `debug.jsonl` (the load row, and a reload's `reseed-skipped` row), the directory `0700` and the files `0600`, written through `$.process.run` because Claude Code's file write replaces a whole file. A row's keys are `ts`, `plugin`, `version` (the plugin release that wrote it), `level`, `event`, `msg`, `where`, `session` and `detail`, at most 4096 bytes; `detail` is the metadata row the plugin used to write (event, epoch, items, ttl, context, spent, reason, pokes, usage, ledger, session ledger). A level file past 20 MiB moves to `{file}.1`, older generations shifting up to `.5`, and a `log-capped` row goes to `warnings.jsonl`. A failed write keeps its rows, up to 2,000, for the next write; past that the oldest go, and the next successful write logs a `plugin-log-rows-dropped` error row counting them. Writers share a lock in the log directory, waited on up to 10 seconds. The screen shows an error and one line per failing streak; every other row stays in its file. A directory that other users can write still leaves a gap between check and write.
+The decision log is on by default and has no option or plugin variable: it writes under `$PLUGIN_LOG_DIR/cache-live-control` when `PLUGIN_LOG_DIR` is set, else `~/.local/state/cache-live-control/logs` (the plugin's own log directory, shared with the TTL control; keep-warm rows carry `plugin: "keep-warm"`), and is off, said once, when neither resolves. It appends one JSON row per decision to `errors.jsonl` (a failed poke, timer, inventory or store write), `warnings.jsonl` or `info.jsonl` (every other decision; a step, cancel or nothing-pending decision with no wait or poke standing changes nothing and is not written, a skipped compaction is written once a session, and a step, compaction, decision or cancel row is written only when its reason, waited items, TTL or its source, trigger or outcome differ from the last one written for that thread, the main chat or one sub-agent (a decision or cancel row compares only whether any item is waited on, not which), so it does not count requests, compactions, turns or cancellations; after a poke is sent, an installed compaction, `/keepwarm on`, a stop or an error, that thread's next decision and cancel rows are written again; a failed compaction and an error row are always written) or `debug.jsonl` (the load row, and a reload's `reseed-skipped` row), the directory `0700` and the files `0600`, written through `$.process.run` because Claude Code's file write replaces a whole file. A row's keys are `ts`, `plugin`, `version` (the plugin release that wrote it), `level`, `event`, `msg`, `where`, `session` and `detail`, at most 4096 bytes; `detail` is the metadata row the plugin used to write (event, epoch, items, ttl, context, spent, reason, pokes, usage, ledger, session ledger); decision and cancel rows carry no session ledger, and an eligible decision no ledger. A level file past 20 MiB moves to `{file}.1`, older generations shifting up to `.5`, and a `log-capped` row goes to `warnings.jsonl`. A failed write keeps its rows, up to 2,000, for the next write; past that the oldest go, and the next successful write logs a `plugin-log-rows-dropped` error row counting them, after which the next step, compaction, decision and cancel rows are written again. Writers share a lock in the log directory, waited on up to 10 seconds. The screen shows an error and one line per failing streak; every other row stays in its file. A directory that other users can write still leaves a gap between check and write.
 
 Persistence keeps one snapshot per Claude Code process (`session:{session id}:{instance}`) of the last-use anchor and the numeric ledger, with its save time. A resumed session restores the newest valid snapshot for its own session id. Snapshots older than seven days by their save time are deleted when a session starts, valid or not; one this version cannot read (another version, a damaged record) stays until then, one with no save time stays, and one of the session's own id is shown as `resume refused (invalid-record)`. A snapshot never restores the `/keepwarm` override, a timer, an admission or a grant. The plugin store is one JSON file with one lock shared by all processes: a write the lock refuses is tried again off the hook's path, up to 12 times over some 15 seconds and spread at random, the newest snapshot replacing one still waiting; one refused to the end is a `store-write-failed` error and goes out with the next save.
 
@@ -785,7 +776,22 @@ No. It prints its line locally and never reaches the model.
 other source, and `/cache` warns you about it on every line.
 </details>
 
+## For agents
+
+- Install: `claude plugin install cache-live-control --marketplace rezzminator/professor`. It ends with `✔ Successfully installed plugin: cache-live-control@professor (scope: user)`. Every option is optional.
+- Version: `claude --version` must print 2.1.314 or later; `claude update` fixes an older one.
+- Runs: a module inside Claude Code, with short `/bin/sh` commands for its files. Nothing of it keeps running once the chat ends.
+- Writes: `~/.local/state/cache-live-control/` (logs, the install id, keep-warm state). Once, in `~/.claude/settings.json`, it turns on Claude Code's auto-update for the marketplace it came from (with `FORCE_AUTOUPDATE_PLUGINS=1` when Claude Code's own updater is off; switch it off in `/plugin` → Marketplaces).
+- Sends: one anonymous install count a day at most to `install-ping.rezzminator.workers.dev`: a random id, the version, the OS and architecture ([Install count](#install-count)). `DO_NOT_TRACK=1` in the environment turns it off.
+- Check: `claude plugin list` shows `cache-live-control@professor` with `Status: ✔ enabled`; `/cache` in a chat answers with a line starting `cache-live-control:`.
+- Remove: `claude plugin uninstall cache-live-control@professor`. `~/.local/state/cache-live-control/` stays until you delete it.
+- `Cannot add marketplace "professor"` or `Marketplace "professor" is already added from a different source`: another repository was added under that name. `claude plugin marketplace remove professor` removes it, its plugins and their saved options; then run the install command again for each plugin.
+
 ## 🛠️ Development
+
+It is tested on
+Claude Code 2.1.340, the version CI pins: `CLAUDE_CODE_VERSION` in
+[`.github/workflows/ci.yml`](./.github/workflows/ci.yml).
 
 ```sh
 npm install
